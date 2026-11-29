@@ -1,6 +1,7 @@
 import 'server-only';
 import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import siteContent from '@/content/site.json';
+import { signInEmail } from './email-template';
 
 export const MONTH = 30 * 24 * 60 * 60;
 export const members = new Map([
@@ -30,20 +31,13 @@ export async function sendCode(email: string) {
   if (!apiKey || !from) throw new CrmAuthFailure('Resend sender or API key is missing');
   const code = randomInt(100000000).toString().padStart(8, '0');
   if (!(await reserveCode(email, codeDigest(email, code)))) return;
+  const message = signInEmail(code);
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
     cache: 'no-store',
     signal: AbortSignal.timeout(12000),
-    body: JSON.stringify({
-      from,
-      to: [email],
-      subject: 'Your NomaSoft sign-in code',
-      text:
-        'Your sign-in code is ' +
-        code +
-        '. It expires in 10 minutes. If you did not request it, ignore this email.',
-    }),
+    body: JSON.stringify({ from, to: [email], ...message }),
   });
   if (!response.ok) throw new CrmAuthFailure('Resend returned HTTP ' + response.status);
 }
