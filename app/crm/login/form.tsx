@@ -2,7 +2,13 @@
 import { FormEvent, useState } from 'react';
 import { signIn } from 'next-auth/react';
 import { requestCode } from './actions';
-export function LoginForm({connect=false}: {connect?:boolean}) {
+export function LoginForm({
+  connect = false,
+  returnTo = '',
+}: {
+  connect?: boolean;
+  returnTo?: string;
+}) {
   const [email, setEmail] = useState(''),
     [code, setCode] = useState(''),
     [sent, setSent] = useState(false),
@@ -22,10 +28,11 @@ export function LoginForm({connect=false}: {connect?:boolean}) {
         email,
         code,
         redirect: false,
-        callbackUrl: '/api/crm/renew',
+        callbackUrl: '/api/crm/renew' + returnTo,
       });
       if (result?.ok && !result.error) {
-        if (connect) window.location.reload(); else window.location.replace('/api/crm/renew');
+        if (connect) window.location.reload();
+        else window.location.replace('/api/crm/renew' + returnTo);
         return;
       }
       setMessage('The code is incorrect or has expired.');

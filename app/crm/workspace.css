@@ -608,8 +608,8 @@
 .crm-project-link {
   display: flex;
   align-items: center;
-  gap: .45rem;
-  margin-bottom: .4rem;
+  gap: 0.45rem;
+  margin-bottom: 0.4rem;
 }
 .crm-project-link a {
   flex: 1;
@@ -617,7 +617,7 @@
   overflow-wrap: anywhere;
 }
 .crm-project-link button {
-  padding: .35rem;
+  padding: 0.35rem;
 }
 
 .crm-card-add-link {
@@ -655,10 +655,17 @@
   background: rgb(18 32 25 / 40%);
 }
 .crm-time-dialog h2 {
-  margin: 0 0 1rem;
+  margin: 0 0 0.25rem;
   font-size: 1.25rem;
+}
+.crm-time-project {
+  margin: 0 0 1rem;
+  color: var(--muted);
+}
+.crm-time-project strong {
+  color: var(--ink);
 }
 .crm-time-actions {
   display: flex;
-  gap: .5rem;
+  gap: 0.5rem;
 }
