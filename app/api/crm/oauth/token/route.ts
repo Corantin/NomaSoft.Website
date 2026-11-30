@@ -7,7 +7,7 @@ import {
   callback,
   digest,
 } from '@/lib/mcp/oauth';
-import { members } from '@/lib/crm/identity';
+import { members, MONTH } from '@/lib/crm/identity';
 export async function POST(req: Request) {
   const f = await req.formData().catch(() => null);
   const fail = () =>
@@ -22,7 +22,7 @@ export async function POST(req: Request) {
   )
     return fail();
   const type = f.get('grant_type');
-  let email: string, until: number;
+  let email: string;
   if (type === 'authorization_code') {
     const g = await lookup('code', String(f.get('code')), true),
       verifier = String(f.get('code_verifier'));
@@ -34,23 +34,26 @@ export async function POST(req: Request) {
     )
       return fail();
     email = g.email;
-    until = Date.now() + 30 * 86400000;
   } else if (type === 'refresh_token') {
     const g = await lookup('refresh', String(f.get('refresh_token')), true);
     if (!g || g.until <= Date.now()) return fail();
     email = g.email;
-    until = g.until;
   } else return fail();
   if (!members.has(email)) return fail();
-  const remaining = Math.max(1, Math.floor((until - Date.now()) / 1000)),
-    ttl = Math.min(900, remaining);
+  // A connection stays authorized for 30 days after its last token refresh.
+  // Access tokens stay short-lived so the OAuth client refreshes automatically.
+  const accessSeconds = 15 * 60;
   return Response.json(
     {
       token_type: 'Bearer',
       scope,
-      expires_in: ttl,
-      access_token: await grant('access', { email, resource, scope }, ttl),
-      refresh_token: await grant('refresh', { email, until }, remaining),
+      expires_in: accessSeconds,
+      access_token: await grant('access', { email, resource, scope }, accessSeconds),
+      refresh_token: await grant(
+        'refresh',
+        { email, until: Date.now() + MONTH * 1000 },
+        MONTH,
+      ),
     },
     { headers: { 'Cache-Control': 'no-store' } },
   );

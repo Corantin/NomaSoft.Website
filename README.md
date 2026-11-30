@@ -137,7 +137,7 @@ CI (`.github/workflows/ci.yml`) runs linting, type-checking, and `next build` on
 
 ### Customer workspace
 
-Open `/crm` and request an eight-digit sign-in code using your approved team email. NextAuth handles sign-in and sign-out. Codes expire in ten minutes and allow five attempts. Resend uses the site's configured sender. The encrypted HttpOnly access cookie lasts 15 minutes and renews through the HttpOnly NextAuth session cookie. Each browser session has a 30-day absolute lifetime and is revoked on sign-out. Set `NEXTAUTH_SECRET` to a strong random value and `NEXTAUTH_URL` to the canonical production origin. Allow Vercel to infer the host on previews. OTP verification and session revocation use Upstash Redis. Connect the database to the website in Vercel Storage. The service reads UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN or the KV_REST_API_URL and KV_REST_API_TOKEN equivalents. Redis keys are scoped to the CRM and environment. Customers, projects, stages, agreements, installments, payments, and tasks live in Redis. Google Sheets stores time entries.
+Open `/crm` and request an eight-digit sign-in code using your approved team email. NextAuth handles sign-in and sign-out. Codes expire in ten minutes and allow five attempts. Resend uses the site's configured sender. The encrypted HttpOnly access cookie lasts 15 minutes and renews through the HttpOnly NextAuth session cookie. Successful session renewals extend the browser session for another 30 days, and sign-out revokes it. Set `NEXTAUTH_SECRET` to a strong random value and `NEXTAUTH_URL` to the canonical production origin. Allow Vercel to infer the host on previews. OTP verification and session revocation use Upstash Redis. Connect the database to the website in Vercel Storage. The service reads UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN or the KV_REST_API_URL and KV_REST_API_TOKEN equivalents. Redis keys are scoped to the CRM and environment. Customers, projects, stages, agreements, installments, payments, and tasks live in Redis. Google Sheets stores time entries.
 
 To connect the NomaSoft hours workbook:
 
@@ -149,3 +149,4 @@ To connect the NomaSoft hours workbook:
 ### CRM MCP access
 
 Connect ChatGPT to `https://www.nomasoft.dev/api/mcp` using OAuth and approve with a CRM member account. Tools share the board, task, note, attachment and hours handlers with the CRM UI.
+The connector receives a 15-minute access token and a rotating refresh token valid for 30 days of inactivity. Its OAuth client can refresh access automatically on connection; each successful refresh renews the 30-day window.

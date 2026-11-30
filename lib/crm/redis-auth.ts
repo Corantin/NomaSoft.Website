@@ -26,6 +26,12 @@ redis.call('ZADD',KEYS[2],ARGV[3],ARGV[2])
 redis.call('ZREMRANGEBYRANK',KEYS[2],0,-21)
 redis.call('EXPIRE',KEYS[2],2592000)
 return 1`;
+const renew = `
+local expiry = tonumber(redis.call('ZSCORE',KEYS[1],ARGV[1]))
+if not expiry or expiry <= tonumber(ARGV[2]) then return 0 end
+redis.call('ZADD',KEYS[1],ARGV[3],ARGV[1])
+redis.call('EXPIRE',KEYS[1],2592000)
+return 1`;
 
 function prefix(email: string) {
   const env = process.env.VERCEL_ENV || process.env.NODE_ENV;
@@ -62,8 +68,17 @@ export async function consumeCode(email: string, digest: string, grant: string) 
   );
 }
 export async function activeGrant(email: string, grant: string) {
+  const now = Date.now();
   return (
-    Number(await command(['ZSCORE', prefix(email) + 'sessions', grant])) > Date.now()
+    (await command([
+      'EVAL',
+      renew,
+      1,
+      prefix(email) + 'sessions',
+      grant,
+      now,
+      now + 2592000000,
+    ])) === 1
   );
 }
 export async function revokeGrant(email: string, grant: string) {
