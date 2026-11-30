@@ -12,7 +12,10 @@ export async function POST(req: Request) {
         'WWW-Authenticate':
           'Bearer resource_metadata="' +
           issuer +
-          '/.well-known/oauth-protected-resource/api/mcp"',
+          '/.well-known/oauth-protected-resource/api/mcp"' +
+          ((req.headers.get('authorization') || '').startsWith('Bearer ')
+            ? ', error="invalid_token"'
+            : ''),
       },
     });
   const body = await req.json().catch(() => null);

@@ -53,5 +53,20 @@ test('Redis limits issuance and guesses, consumes codes atomically and bounds se
   assert.equal(cmd('ZCARD', key('sessions')), '20');
   assert.equal(cmd('ZSCORE', key('sessions'), 'grant1'), '');
   assert.ok(Number(cmd('TTL', key('sessions'))) > 2591900);
+  const refreshed = 3000000000000 + 2592000000;
+  assert.equal(
+    cmd('EVAL', script('renew'), 1, key('sessions'), 'grant21', 3000000000000, refreshed),
+    '1',
+  );
+  assert.equal(cmd('ZSCORE', key('sessions'), 'grant21'), String(refreshed));
+  assert.equal(
+    cmd('EVAL', script('renew'), 1, key('sessions'), 'grant20', 3000000000021, refreshed),
+    '0',
+  );
+  assert.equal(cmd('ZSCORE', key('sessions'), 'grant20'), '3000000000020');
   assert.equal(cmd('ZREM', key('sessions'), 'grant21'), '1');
+  assert.equal(
+    cmd('EVAL', script('renew'), 1, key('sessions'), 'grant21', 3000000000000, refreshed),
+    '0',
+  );
 });
