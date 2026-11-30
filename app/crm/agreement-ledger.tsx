@@ -12,6 +12,8 @@ const cad = (value: number) =>
   new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(
     value / 100,
   );
+const formatDuration = (minutes: number) =>
+  `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 const today = () => {
   const date = new Date();
   return [
@@ -303,9 +305,7 @@ export default function AgreementLedger({
         {hoursBusy
           ? '…'
           : !hoursError &&
-            '· ' +
-              Number((work.reduce((s, w) => s + w.minutes, 0) / 60).toFixed(2)) +
-              ' h'}
+            '· ' + formatDuration(work.reduce((sum, entry) => sum + entry.minutes, 0))}
       </h3>
       {hoursError && form !== 'work' && (
         <p role="alert">
@@ -316,7 +316,7 @@ export default function AgreementLedger({
         <div key={w.id} className="crm-ledger-row">
           <span>
             <strong>
-              {timeMember(w.member) || w.member} · {w.minutes} min
+              {timeMember(w.member) || w.member} · {formatDuration(w.minutes)}
             </strong>
             <small>
               {w.date} {w.description}
