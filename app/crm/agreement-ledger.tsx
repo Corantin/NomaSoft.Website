@@ -12,21 +12,38 @@ const cad = (value: number) =>
   new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(
     value / 100,
   );
+const today = () => {
+  const date = new Date();
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, '0'),
+    String(date.getDate()).padStart(2, '0'),
+  ].join('-');
+};
 export default function AgreementLedger({
   board,
   deal,
   busy,
   request,
+  currentMember,
+  logTimeOpen,
+  onOpenLogTime,
+  onCloseLogTime,
 }: {
   board: Board;
   deal: Engagement;
   busy: boolean;
   request: (body: unknown) => Promise<boolean>;
+  currentMember: string;
+  logTimeOpen: boolean;
+  onOpenLogTime: () => void;
+  onCloseLogTime: () => void;
 }) {
   const [form, setForm] = useState<'' | 'charge' | 'work'>(''),
     [id, setId] = useState('');
   const [editing, setEditing] = useState<typeof editWork._output.previous | null>(null);
   const fixed = deal.model === 'Fixed installments';
+  const projectClient = board.customers.find((client) => client.id === deal.customerId);
   const charges = board.charges.filter((c) => c.engagementId === deal.id);
   const paid = board.payments
     .filter((p) => p.engagementId === deal.id)
@@ -94,18 +111,34 @@ export default function AgreementLedger({
       timeTrigger.current?.focus();
     };
   }, [form]);
+  useEffect(() => {
+    if (logTimeOpen && form !== 'work') {
+      setEditing(null);
+      setId(crypto.randomUUID());
+      setForm('work');
+    } else if (!logTimeOpen && form === 'work' && !editing) {
+      setForm('');
+    }
+  }, [logTimeOpen, form, editing]);
   function closeTimeForm() {
     setForm('');
     setEditing(null);
+    if (logTimeOpen) onCloseLogTime();
   }
   function start(action: 'charge' | 'work') {
     setEditing(null);
     setId(crypto.randomUUID());
     setForm(action);
+    if (action === 'work') onOpenLogTime();
   }
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fields = new FormData(e.currentTarget);
+    const minutes = Number(fields.get('hours')) * 60 + Number(fields.get('minutes'));
+    if (form === 'work' && (minutes < 1 || minutes > 1440)) {
+      setHoursError('Enter between 1 minute and 24 hours.');
+      return;
+    }
     const record =
       form === 'charge'
         ? {
@@ -117,7 +150,7 @@ export default function AgreementLedger({
         : {
             member: fields.get('member'),
             date: fields.get('date'),
-            minutes: Number(fields.get('minutes')),
+            minutes,
             description: fields.get('description'),
           };
     const row = { id, engagementId: deal.id, ...record };
@@ -133,36 +166,52 @@ export default function AgreementLedger({
   const timeForm = (
     <form key={id} onSubmit={save} data-saving={hoursBusy}>
       <h2 id="crm-time-title">{editing ? 'Edit time entry' : 'Log time'}</h2>
+      <p className="crm-time-project">
+        Project: <strong>{deal.title}</strong>
+        {projectClient && <> · {projectClient.name}</>}
+      </p>
       <label className="crm-field">
         Team member
         <select
           required
           name="member"
-          defaultValue={timeMember(editing?.member ?? deal.owner)}
+          defaultValue={timeMember(editing?.member ?? currentMember)}
         >
           <option value="" disabled>
             Select team member
           </option>
           {timeMembers.map((member) => (
             <option key={member} value={member}>
-              {member}
+              {member === timeMember(currentMember) ? `Self (${member})` : member}
             </option>
           ))}
         </select>
       </label>
+      <label className="crm-field">
+        Date worked
+        <input defaultValue={editing?.date ?? today()} required type="date" name="date" />
+      </label>
       <div className="crm-pair">
         <label className="crm-field">
-          Date worked
-          <input defaultValue={editing?.date} required type="date" name="date" />
+          Hours
+          <input
+            defaultValue={editing ? Math.floor(editing.minutes / 60) : 0}
+            required
+            type="number"
+            min="0"
+            max="24"
+            step="1"
+            name="hours"
+          />
         </label>
         <label className="crm-field">
           Minutes
           <input
-            defaultValue={editing?.minutes}
+            defaultValue={editing ? editing.minutes % 60 : 0}
             required
             type="number"
-            min="1"
-            max="1440"
+            min="0"
+            max="59"
             step="1"
             name="minutes"
           />
@@ -194,7 +243,7 @@ export default function AgreementLedger({
         <>
           <h3>Installments</h3>
           <p>
-            {balance >= 0 ? 'Outstanding' : 'Customer credit'} on this engagement ·{' '}
+            {balance >= 0 ? 'Outstanding' : 'Credit'} on this project ·{' '}
             <strong>{cad(Math.abs(balance))}</strong>
           </p>
           {charges.map((c) => (

@@ -39,16 +39,16 @@ import {
 
 const stageDescriptions: Record<Engagement['stage'], string> = {
   'New lead':
-    'A potential customer or project has been identified. The next step is an initial conversation.',
+    'A potential project has been identified. The next step is an initial conversation.',
   'Meeting to schedule':
     'A conversation is needed to discuss the project. A meeting time still needs to be agreed.',
-  Proposal: 'Scope and pricing are being prepared or reviewed with the customer.',
+  Proposal: 'Scope and pricing are being prepared or reviewed with the client.',
   Ongoing: 'The project is active and delivery work is underway.',
   Maintenance:
     'The main delivery is complete. Support, fixes, or routine updates continue.',
   'On ice': 'Work or discussions are paused and may resume later.',
   Closed:
-    'The engagement has ended, either after delivery or because the opportunity did not proceed.',
+    'The project has ended, either after delivery or because the opportunity did not proceed.',
 };
 const partners = ['Corantin', 'Kafan'];
 const sharedTeam = partners.join(' & ');
@@ -199,7 +199,7 @@ function blank(stage: Engagement['stage'] = 'New lead'): Draft {
     },
   };
 }
-export default function Workspace() {
+export default function Workspace({ currentMember }: { currentMember: string }) {
   const [board, setBoard] = useState<Board | null>(null),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
@@ -208,6 +208,29 @@ export default function Workspace() {
   const [active, setActive] = useState(''),
     [draft, setDraft] = useState<Draft | null>(null),
     [pay, setPay] = useState('');
+  const [logTimeProject, setLogTimeProject] = useState('');
+  useEffect(() => {
+    const syncUrl = () => {
+      const projectId = new URL(window.location.href).searchParams.get('logTime') || '';
+      setLogTimeProject(projectId);
+      if (projectId) setActive(projectId);
+    };
+    syncUrl();
+    window.addEventListener('popstate', syncUrl);
+    return () => window.removeEventListener('popstate', syncUrl);
+  }, []);
+  const setLogTimeUrl = useCallback((projectId: string) => {
+    const url = new URL(window.location.href);
+    if (projectId) url.searchParams.set('logTime', projectId);
+    else url.searchParams.delete('logTime');
+    if (url.href !== window.location.href)
+      window.history[projectId ? 'pushState' : 'replaceState'](
+        window.history.state,
+        '',
+        url,
+      );
+    setLogTimeProject(projectId);
+  }, []);
   const [stageTip, setStageTip] = useState<Engagement['stage'] | null>(null);
   const [openLinkForm, setOpenLinkForm] = useState(false);
   const [dragged, setDragged] = useState('');
@@ -295,6 +318,17 @@ export default function Workspace() {
     payments = board?.payments || [];
   const selected = deals.find((d) => d.id === active),
     client = clients.find((c) => c.id === selected?.customerId);
+  useEffect(() => {
+    if (
+      board &&
+      logTimeProject &&
+      !board.engagements.some((d) => d.id === logTimeProject)
+    ) {
+      setLogTimeUrl('');
+      setActive('');
+      setError('The project in this time link was not found.');
+    }
+  }, [board, logTimeProject, setLogTimeUrl]);
   const visible = deals.filter((d) =>
     [
       d.title,
@@ -308,6 +342,7 @@ export default function Workspace() {
   const open = deals.filter((d) => d.stage !== 'Closed');
   function close() {
     if (busy) return;
+    if (logTimeProject) setLogTimeUrl('');
     setActive('');
     setOpenLinkForm(false);
     setDraft(null);
@@ -354,7 +389,7 @@ export default function Workspace() {
           <Layers3 size={23} /> NomaSoft
         </strong>
         <span className="crm-nav-rule" />
-        Customer workspace
+        Project workspace
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -367,14 +402,14 @@ export default function Workspace() {
       <div className="crm-main">
         <div className="crm-title">
           <div>
-            <h1>Customer pipeline</h1>
+            <h1>Project pipeline</h1>
             <p>
-              {open.length} open engagement{open.length === 1 ? '' : 's'} <span>·</span>{' '}
-              {clients.length} customer{clients.length === 1 ? '' : 's'}
+              {open.length} open project{open.length === 1 ? '' : 's'} <span>·</span>{' '}
+              {deals.length} project{deals.length === 1 ? '' : 's'}
             </p>
           </div>
           <button className="crm-primary" disabled={!board || busy} onClick={() => add()}>
-            <Plus size={17} /> Add customer
+            <Plus size={17} /> Add project
           </button>
         </div>
         <div className="crm-tools">
@@ -384,8 +419,8 @@ export default function Workspace() {
           <label className="crm-search">
             <Search size={16} />
             <input
-              aria-label="Search customers and engagements"
-              placeholder="Search customers…"
+              aria-label="Search projects"
+              placeholder="Search projects…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -410,7 +445,7 @@ export default function Workspace() {
         {!draft && !selected && warning}
         {!board ? (
           <p className="crm-status">
-            {busy ? 'Loading customer board…' : 'Board unavailable'}
+            {busy ? 'Loading project board…' : 'Board unavailable'}
           </p>
         ) : (
           <div className="crm-board">
@@ -484,7 +519,7 @@ export default function Workspace() {
                       </span>
                       <small>{cards.length}</small>
                       <button
-                        aria-label={'Add customer in ' + stage}
+                        aria-label={'Add project in ' + stage}
                         disabled={busy}
                         onClick={() => add(stage)}
                       >
@@ -494,7 +529,7 @@ export default function Workspace() {
                     {cards.map((d) => {
                       const name =
                         clients.find((c) => c.id === d.customerId)?.name ||
-                        'Unknown customer';
+                        'Unknown project client';
                       return (
                         <article
                           className="crm-card"
@@ -594,7 +629,7 @@ export default function Workspace() {
                           <button
                             type="button"
                             className="crm-move-handle"
-                            title="Move engagement"
+                            title="Move project"
                             aria-label={'Move ' + d.title}
                             onClick={() => beginMove(d.id)}
                           >
@@ -609,7 +644,7 @@ export default function Workspace() {
                         className="crm-empty"
                         onClick={() => add(stage)}
                       >
-                        <Plus size={14} /> Add engagement
+                        <Plus size={14} /> Add project
                       </button>
                     )}
                   </section>
@@ -620,7 +655,7 @@ export default function Workspace() {
       </div>
       {move && (
         <Drawer
-          title="Move engagement"
+          title="Move project"
           pending={
             busy || deals.find((d) => d.id === move.deal.id)?.stage !== move.deal.stage
           }
@@ -691,20 +726,18 @@ export default function Workspace() {
       {draft && (
         <Drawer
           title={
-            deals.some((d) => d.id === draft.deal.id)
-              ? 'Edit engagement'
-              : 'Add customer or engagement'
+            deals.some((d) => d.id === draft.deal.id) ? 'Edit project' : 'Add project'
           }
           onClose={close}
         >
           <form onSubmit={save} className="crm-content">
             <h2>
               {deals.some((d) => d.id === draft.deal.id)
-                ? 'Edit customer details'
-                : 'Customer details'}
+                ? 'Edit project client'
+                : 'Project client'}
             </h2>
             {!deals.some((d) => d.id === draft.deal.id) && clients.length > 0 && (
-              <Field label="Customer record">
+              <Field label="Project client">
                 <select
                   value={
                     clients.some((c) => c.id === draft.client.id) ? draft.client.id : ''
@@ -720,7 +753,7 @@ export default function Workspace() {
                     });
                   }}
                 >
-                  <option value="">Create a new customer</option>
+                  <option value="">Create a new client</option>
                   {clients.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -729,7 +762,7 @@ export default function Workspace() {
                 </select>
               </Field>
             )}
-            <Field label="Customer name">
+            <Field label="Client name">
               <input
                 required
                 maxLength={180}
@@ -752,8 +785,8 @@ export default function Workspace() {
                 />
               </Field>
             </div>
-            <h3>Engagement</h3>
-            <Field label="Engagement title">
+            <h3>Project</h3>
+            <Field label="Project title">
               <input
                 required
                 value={draft.deal.title}
@@ -833,7 +866,7 @@ export default function Workspace() {
         </Drawer>
       )}
       {!draft && selected && client && board && (
-        <Drawer title="Engagement details" onClose={close}>
+        <Drawer title="Project details" onClose={close}>
           <div className="crm-content">
             <div className="crm-identity">
               <b>{initials(client.name)}</b>
@@ -853,7 +886,7 @@ export default function Workspace() {
                 })
               }
             >
-              <Pencil size={15} /> Edit customer & engagement
+              <Pencil size={15} /> Edit project
             </button>
             <ProjectLinks
               key={'links-' + selected.id}
@@ -962,6 +995,10 @@ export default function Workspace() {
               deal={selected}
               busy={busy}
               request={request}
+              currentMember={currentMember}
+              logTimeOpen={logTimeProject === selected.id}
+              onOpenLogTime={() => setLogTimeUrl(selected.id)}
+              onCloseLogTime={() => setLogTimeUrl('')}
             />
             {warning}
           </div>
