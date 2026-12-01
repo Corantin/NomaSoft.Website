@@ -9,6 +9,42 @@ const source = fs.readFileSync(file, 'utf8');
 const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
+const apexResource = 'https://crm.example/api/mcp';
+const legacyResource = 'https://www.crm.example/api/mcp';
+
+test('OAuth authorization accepts only the two NomaSoft MCP resource URLs', () => {
+  const oauthSource = fs.readFileSync(__dirname + '/../../lib/mcp/oauth.ts', 'utf8');
+  const oauthCompiled = ts.transpileModule(oauthSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const exports = {};
+  vm.runInNewContext(oauthCompiled, {
+    exports,
+    require(name) {
+      if (name === 'server-only') return {};
+      if (name === 'node:crypto') return require('node:crypto');
+      if (name === '@/lib/crm/redis') return { redisCommand: async () => null };
+      if (name === '@/lib/crm/identity') return { members: new Map() };
+      throw new Error(`Unexpected import: ${name}`);
+    },
+    process: { env: {} },
+  });
+  const query = new URLSearchParams({
+    client_id: exports.clientId,
+    redirect_uri: exports.callback,
+    response_type: 'code',
+    code_challenge_method: 'S256',
+    code_challenge: 'v'.repeat(43),
+    scope: 'crm',
+  });
+  assert.equal(exports.validAuthorization(query), true);
+  query.set('resource', exports.resource);
+  assert.equal(exports.validAuthorization(query), true);
+  query.set('resource', exports.legacyResource);
+  assert.equal(exports.validAuthorization(query), true);
+  query.set('resource', 'https://other.example/api/mcp');
+  assert.equal(exports.validAuthorization(query), false);
+});
 
 test('OAuth refresh rotates tokens and renews the 30-day inactivity window', async () => {
   const month = 30 * 86400;
@@ -34,7 +70,9 @@ test('OAuth refresh rotates tokens and renews the 30-day inactivity window', asy
         return {
           clientId: 'client',
           callback: 'https://client.example/callback',
-          resource: 'https://crm.example/api/mcp',
+          resource: apexResource,
+          supportedResource: (value) =>
+            value === apexResource || value === legacyResource,
           scope: 'crm',
           digest: () => 'challenge',
           grant,
@@ -74,6 +112,7 @@ test('OAuth refresh rotates tokens and renews the 30-day inactivity window', asy
   assert.equal(first.response.status, 200);
   assert.equal(first.body.expires_in, 900);
   assert.equal(values.get(first.body.refresh_token).expires, now + month * 1000);
+  assert.equal(values.get(first.body.access_token).value.resource, apexResource);
 
   now += 29 * 86400000;
   const second = await post({
@@ -110,4 +149,72 @@ test('OAuth refresh rotates tokens and renews the 30-day inactivity window', asy
     ).response.status,
     400,
   );
+
+  const legacyCode = await grant(
+    'code',
+    { email: 'member@example.com', resource: legacyResource, challenge: 'challenge' },
+    180,
+  );
+  const legacy = await post({
+    grant_type: 'authorization_code',
+    code: legacyCode,
+    code_verifier: 'v'.repeat(43),
+    redirect_uri: 'https://client.example/callback',
+    resource: legacyResource,
+  });
+  assert.equal(legacy.response.status, 200);
+  assert.equal(values.get(legacy.body.access_token).value.resource, legacyResource);
+  assert.equal(values.get(legacy.body.refresh_token).value.resource, legacyResource);
+  const legacyRenewed = await post({
+    grant_type: 'refresh_token',
+    refresh_token: legacy.body.refresh_token,
+    resource: legacyResource,
+  });
+  assert.equal(legacyRenewed.response.status, 200);
+  assert.equal(
+    values.get(legacyRenewed.body.access_token).value.resource,
+    legacyResource,
+  );
+
+  const mismatchCode = await grant(
+    'code',
+    { email: 'member@example.com', resource: legacyResource, challenge: 'challenge' },
+    180,
+  );
+  assert.equal(
+    (
+      await post({
+        grant_type: 'authorization_code',
+        code: mismatchCode,
+        code_verifier: 'v'.repeat(43),
+        redirect_uri: 'https://client.example/callback',
+        resource: apexResource,
+      })
+    ).response.status,
+    400,
+  );
+  assert.equal(
+    (
+      await post({
+        grant_type: 'refresh_token',
+        refresh_token: legacyRenewed.body.refresh_token,
+        resource: apexResource,
+      })
+    ).response.status,
+    400,
+  );
+
+  const oldRefresh = await grant(
+    'refresh',
+    { email: 'member@example.com', until: now + month * 1000 },
+    month,
+  );
+  const migrated = await post({
+    grant_type: 'refresh_token',
+    refresh_token: oldRefresh,
+    resource: legacyResource,
+  });
+  assert.equal(migrated.response.status, 200);
+  assert.equal(values.get(migrated.body.access_token).value.resource, legacyResource);
+  assert.equal(values.get(migrated.body.refresh_token).value.resource, legacyResource);
 });

@@ -23,7 +23,12 @@ export async function POST(req: Request) {
       'code',
       await grant(
         'code',
-        { email, resource, scope, challenge: q.get('code_challenge') },
+        {
+          email,
+          resource: q.get('resource') || resource,
+          scope,
+          challenge: q.get('code_challenge'),
+        },
         180,
       ),
     );
