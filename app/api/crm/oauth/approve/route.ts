@@ -7,9 +7,11 @@ import {
   grant,
   callback,
   validAuthorization,
+  supportedOrigin,
 } from '@/lib/mcp/oauth';
 export async function POST(req: Request) {
-  if (req.headers.get('origin') !== issuer) return new Response(null, { status: 403 });
+  if (!supportedOrigin(req.headers.get('origin')))
+    return new Response(null, { status: 403 });
   const email = (await getServerSession(authOptions))?.user?.email;
   if (!email) return new Response(null, { status: 401 });
   const form = await req.formData(),

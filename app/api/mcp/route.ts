@@ -1,10 +1,10 @@
 import { crmTools } from '@/lib/mcp/tools';
-import { authorized, issuer } from '@/lib/mcp/oauth';
+import { authorized, issuer, supportedOrigin } from '@/lib/mcp/oauth';
 import { ZodError } from 'zod/v4';
 export const dynamic = 'force-dynamic';
 export async function POST(req: Request) {
   const origin = req.headers.get('origin');
-  if (origin && origin !== issuer) return new Response(null, { status: 403 });
+  if (origin && !supportedOrigin(origin)) return new Response(null, { status: 403 });
   if (!(await authorized(req)))
     return new Response(null, {
       status: 401,
