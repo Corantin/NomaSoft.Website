@@ -44,6 +44,9 @@ test('OAuth authorization accepts only the two NomaSoft MCP resource URLs', () =
   assert.equal(exports.validAuthorization(query), true);
   query.set('resource', 'https://other.example/api/mcp');
   assert.equal(exports.validAuthorization(query), false);
+  assert.equal(exports.supportedOrigin(exports.issuer), true);
+  assert.equal(exports.supportedOrigin(exports.legacyOrigin), true);
+  assert.equal(exports.supportedOrigin('https://other.example'), false);
 });
 
 test('OAuth refresh rotates tokens and renews the 30-day inactivity window', async () => {
