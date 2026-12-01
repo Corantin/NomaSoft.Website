@@ -2,7 +2,7 @@ import 'server-only';
 import { createHash, randomBytes } from 'node:crypto';
 import { redisCommand } from '@/lib/crm/redis';
 import { members } from '@/lib/crm/identity';
-export const issuer = 'https://www.nomasoft.dev',
+export const issuer = 'https://nomasoft.dev',
   resource = issuer + '/api/mcp',
   scope = 'crm';
 export const callback = 'https://chatgpt.com/connector_platform_oauth_redirect';
