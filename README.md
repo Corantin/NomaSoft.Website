@@ -148,5 +148,5 @@ To connect the NomaSoft hours workbook:
 
 ### CRM MCP access
 
-Connect ChatGPT to `https://www.nomasoft.dev/api/mcp` using OAuth and approve with a CRM member account. Tools share the board, task, note, attachment and hours handlers with the CRM UI.
+Connect ChatGPT to `https://nomasoft.dev/api/mcp` using OAuth and approve with a CRM member account. Tools share the board, task, note, attachment and hours handlers with the CRM UI.
 The connector receives a 15-minute access token and a rotating refresh token valid for 30 days of inactivity. Its OAuth client can refresh access automatically on connection; each successful refresh renews the 30-day window.

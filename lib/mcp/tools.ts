@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod/v4';
+import { issuer } from '@/lib/mcp/oauth';
 import * as board from '@/lib/crm/handlers/board';
 import * as tasks from '@/lib/crm/handlers/tasks';
 import * as hours from '@/lib/crm/handlers/hours';
@@ -20,7 +21,7 @@ import { maxNoteLength, maxNoteBytes } from '@/lib/crm/note';
 const project = z.object({ project: z.string().uuid() });
 const ctx = (project: string) => ({ params: { project } });
 function request(path: string, body?: unknown) {
-  return new NextRequest('https://www.nomasoft.dev/api/crm' + path, {
+  return new NextRequest(issuer + '/api/crm' + path, {
     method: body === undefined ? 'GET' : 'POST',
     headers: {
       'x-nomasoft-crm': '1',
