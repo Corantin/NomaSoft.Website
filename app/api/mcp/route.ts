@@ -1,5 +1,5 @@
 import { crmTools } from '@/lib/mcp/tools';
-import { authorized, issuer, supportedOrigin } from '@/lib/mcp/oauth';
+import { authorized, issuerForRequest, supportedOrigin } from '@/lib/mcp/oauth';
 import { ZodError } from 'zod/v4';
 export const dynamic = 'force-dynamic';
 export async function POST(req: Request) {
@@ -11,7 +11,7 @@ export async function POST(req: Request) {
       headers: {
         'WWW-Authenticate':
           'Bearer resource_metadata="' +
-          issuer +
+          issuerForRequest(req) +
           '/.well-known/oauth-protected-resource/api/mcp"' +
           ((req.headers.get('authorization') || '').startsWith('Bearer ')
             ? ', error="invalid_token"'

@@ -48,7 +48,11 @@ test('CRM approval accepts both NomaSoft page origins and rejects foreign origin
 test('MCP accepts both NomaSoft origins and rejects foreign origins', async () => {
   const post = route('app/api/mcp/route.ts', {
     '@/lib/mcp/tools': { crmTools: [] },
-    '@/lib/mcp/oauth': { issuer: apex, supportedOrigin, authorized: async () => false },
+    '@/lib/mcp/oauth': {
+      issuerForRequest: (request) => new URL(request.url).origin,
+      supportedOrigin,
+      authorized: async () => false,
+    },
     'zod/v4': { ZodError: class ZodError extends Error {} },
   });
   for (const [origin, expected] of [

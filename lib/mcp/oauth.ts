@@ -11,6 +11,13 @@ export const supportedOrigin = (value: unknown): value is string =>
   value === issuer || value === legacyOrigin;
 export const supportedResource = (value: unknown): value is string =>
   value === resource || value === legacyResource;
+export const issuerForResource = (value: string | null, fallback = issuer) =>
+  value === legacyResource ? legacyOrigin : value === resource ? issuer : fallback;
+export const issuerForRequest = (req: Request) =>
+  req.headers.get('host')?.toLowerCase() === 'www.nomasoft.dev' ||
+  (!req.headers.has('host') && new URL(req.url).origin === legacyOrigin)
+    ? legacyOrigin
+    : issuer;
 export const callback = 'https://chatgpt.com/connector_platform_oauth_redirect';
 export const clientId = 'https://chatgpt.com/oauth/client.json';
 export const digest = (s: string) => createHash('sha256').update(s).digest('base64url');

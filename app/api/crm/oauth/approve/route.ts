@@ -1,13 +1,14 @@
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/crm/next-auth';
 import {
-  issuer,
   resource,
   scope,
   grant,
   callback,
   validAuthorization,
   supportedOrigin,
+  issuerForResource,
+  issuerForRequest,
 } from '@/lib/mcp/oauth';
 export async function POST(req: Request) {
   if (!supportedOrigin(req.headers.get('origin')))
@@ -18,7 +19,10 @@ export async function POST(req: Request) {
     q = new URLSearchParams(String(form.get('request')));
   if (!validAuthorization(q)) return new Response(null, { status: 400 });
   const url = new URL(callback);
-  url.searchParams.set('iss', issuer);
+  url.searchParams.set(
+    'iss',
+    issuerForResource(q.get('resource'), issuerForRequest(req)),
+  );
   if (q.has('state')) url.searchParams.set('state', q.get('state')!);
   if (form.get('decision') === 'allow')
     url.searchParams.set(

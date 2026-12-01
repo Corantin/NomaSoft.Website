@@ -28,6 +28,7 @@ test('OAuth authorization accepts only the two NomaSoft MCP resource URLs', () =
       throw new Error(`Unexpected import: ${name}`);
     },
     process: { env: {} },
+    URL,
   });
   const query = new URLSearchParams({
     client_id: exports.clientId,
@@ -47,6 +48,23 @@ test('OAuth authorization accepts only the two NomaSoft MCP resource URLs', () =
   assert.equal(exports.supportedOrigin(exports.issuer), true);
   assert.equal(exports.supportedOrigin(exports.legacyOrigin), true);
   assert.equal(exports.supportedOrigin('https://other.example'), false);
+  assert.equal(exports.issuerForResource(exports.resource), exports.issuer);
+  assert.equal(exports.issuerForResource(exports.legacyResource), exports.legacyOrigin);
+  assert.equal(
+    exports.issuerForResource(null, exports.legacyOrigin),
+    exports.legacyOrigin,
+  );
+  assert.equal(
+    exports.issuerForRequest({ url: exports.legacyResource, headers: new Headers() }),
+    exports.legacyOrigin,
+  );
+  assert.equal(
+    exports.issuerForRequest({
+      url: 'http://localhost:3210/.well-known/oauth-authorization-server',
+      headers: new Headers({ host: 'www.nomasoft.dev' }),
+    }),
+    exports.legacyOrigin,
+  );
 });
 
 test('OAuth refresh rotates tokens and renews the 30-day inactivity window', async () => {
