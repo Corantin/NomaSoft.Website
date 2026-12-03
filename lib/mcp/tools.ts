@@ -139,14 +139,14 @@ export const crmTools = [
   ),
   tool(
     'crm_edit_hours',
-    'Edit an existing time log in place. Supply the original row from crm_list_hours as previous and the updated row as work, preserving both IDs.',
+    'Edit an existing time log in place. Supply the original row from crm_list_hours as previous and the updated row as work, preserving both IDs. When the user describes the work but omits a new description, write a concise, factual description from the conversation; do not invent work.',
     editWork.omit({ action: true }),
     false,
     (a) => hours.POST(request('/hours', { ...a, action: 'editWork' })),
   ),
   tool(
     'crm_log_hours',
-    'Log time in minutes in the hours sheet. Reuse the entry UUID on retry.',
+    'Log time in minutes in the hours sheet. When the user omits the project or description, infer them from the current conversation and work context. Read crm_board to match the project to a real engagementId; use its title and scope to disambiguate. Describe only work actually discussed or performed, in a concise, factual phrase. Ask if multiple projects still fit or the work cannot be identified. Reuse the entry UUID on retry.',
     work,
     false,
     (a) => hours.POST(request('/hours', a)),
