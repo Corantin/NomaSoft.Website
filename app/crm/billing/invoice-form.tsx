@@ -196,8 +196,8 @@ export default function InvoiceForm({
           />
         </label>
         <label className="crm-field">
-          <span>Client billing address</span>
-          <textarea name="customerAddress" required maxLength={400} />
+          <span>Client billing address (optional)</span>
+          <textarea name="customerAddress" maxLength={400} />
         </label>
         <label className="crm-field">
           <span>Service period or milestone</span>

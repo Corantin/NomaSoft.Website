@@ -154,10 +154,14 @@ test('invoice print uses its saved language and older invoices remain French', a
     const input = {
       ...issue,
       issuerRevision: revision,
-      ...(language === 'en' ? { language } : {}),
+      ...(language === 'en' ? { language, customerAddress: undefined } : {}),
     };
     const invoice = await billing.issueInvoice(admin, input);
     assert.equal(invoice.input.language, language);
+    assert.equal(
+      invoice.input.customerAddress,
+      language === 'en' ? '' : issue.customerAddress,
+    );
     if (language === 'fr') makeInvoiceLegacy();
     const replay = await billing.issueInvoice(admin, input);
     assert.equal(replay.id, invoice.id);
@@ -174,6 +178,7 @@ test('invoice print uses its saved language and older invoices remain French', a
       assert.match(markup, /lang="en-CA"/);
       assert.match(markup, /<h1>Invoice<\/h1>/);
       assert.match(markup, /Professional services/);
+      assert.doesNotMatch(markup, /<p><\/p>/);
       assert.match(markup, /Pay by e-transfer/);
     } else {
       assert.match(markup, /lang="fr-CA"/);

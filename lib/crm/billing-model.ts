@@ -102,7 +102,7 @@ export const issueInvoiceInput = z.object({
   issuerRevision: z.uuid(),
   project: z.uuid(),
   customerName: z.string().trim().min(1).max(180),
-  customerAddress: z.string().trim().min(1).max(400),
+  customerAddress: z.string().trim().max(400).default(''),
   servicePeriod: z.string().trim().min(1).max(180),
   taxTreatment: z.enum(taxTreatments),
   expectedSubtotalCents: z.number().int().positive(),
