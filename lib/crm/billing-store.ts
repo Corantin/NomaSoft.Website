@@ -112,11 +112,15 @@ export async function getBillingOverview(actor: unknown) {
   return {
     projects: board.engagements
       .filter(({ model }) => supportsInvoice(model))
-      .map(({ id, title, customerId }) => ({
-        id,
-        title,
-        customer: board.customers.find(({ id }) => id === customerId)?.name ?? '',
-      })),
+      .map(({ id, title, customerId }) => {
+        const customer = board.customers.find(({ id }) => id === customerId);
+        return {
+          id,
+          title,
+          customer: customer?.name ?? '',
+          customerEmail: customer?.email ?? '',
+        };
+      }),
     invoices: [...records.invoices].reverse().map((invoice) => ({
       id: invoice.id,
       number: invoice.number,

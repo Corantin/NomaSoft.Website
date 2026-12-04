@@ -171,15 +171,83 @@
 }
 
 .crm-billing-delivery {
-  margin-bottom: 24px;
+  margin-block: 12px 24px;
 }
 .crm-billing-delivery h2 {
+  margin-bottom: 12px;
   font-size: 20px;
   font-weight: 650;
 }
-.crm-billing-delivery fieldset p {
-  margin-bottom: 8px;
+.crm-delivery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.crm-delivery-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--lane);
+}
+.crm-delivery-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.crm-delivery-card h3 svg {
+  color: var(--accent-strong);
+}
+.crm-delivery-card .crm-field {
+  margin-bottom: 0;
+}
+.crm-delivery-help,
+.crm-delivery-status,
+.crm-disable-customer-link {
+  font-size: 13px;
   color: var(--muted);
+}
+.crm-delivery-actions,
+.crm-delivery-status {
+  margin-top: auto;
+}
+.crm-delivery-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.crm-delivery-status svg {
+  flex: none;
+  margin-top: 2px;
+  color: #86d7aa;
+}
+.crm-delivery-status strong {
+  color: var(--ink);
+}
+.crm-disable-customer-link {
+  align-self: flex-start;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.crm-delivery-notice {
+  margin-block-start: 10px;
+}
+.crm-delivery-notice[role='alert'] {
+  color: #fda4af;
+}
+@media (max-width: 650px) {
+  .crm-delivery-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .crm-customer-payment {
   display: flex;
@@ -196,6 +264,20 @@
 .crm-customer-payment strong {
   font-size: 24px;
 }
+.crm-customer-instructions {
+  flex-basis: 100%;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid #514876;
+}
+.crm-customer-instructions h2 {
+  margin-bottom: 4px;
+  font-weight: 650;
+}
+.crm-customer-instructions p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 @media print {
   .crm-billing-delivery {
     display: none;
@@ -204,7 +286,8 @@
     color: #18181b;
     background: #fff;
   }
-  .crm-customer-payment a {
+  .crm-customer-payment a,
+  .crm-customer-instructions {
     display: none;
   }
 }

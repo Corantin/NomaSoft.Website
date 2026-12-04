@@ -20,9 +20,10 @@ export default async function CustomerInvoicePage({
 }) {
   const invoice = await readPublicInvoice(params.token);
   if (!invoice?.delivery) notFound();
-  const { language } = invoiceDetails(invoice);
+  const { language, paymentInstructions } = invoiceDetails(invoice);
   const french = language === 'fr';
-  const locale = invoiceCopy[language].locale;
+  const copy = invoiceCopy[language];
+  const locale = copy.locale;
   const balanceCents = invoice.delivery.balanceCents;
   const amount = new Intl.NumberFormat(locale, {
     style: 'currency',
@@ -36,6 +37,7 @@ export default async function CustomerInvoicePage({
       </header>
       <div className="crm-billing-main">
         <section
+          id="interac-instructions"
           className="crm-customer-payment"
           aria-label={french ? 'Paiement de la facture' : 'Invoice payment'}
         >
@@ -51,9 +53,10 @@ export default async function CustomerInvoicePage({
                 {french ? 'Payer par Interac' : 'Pay with Interac'}
               </a>
             ) : (
-              <a className="crm-secondary" href="#interac-instructions">
-                {french ? 'Voir les modalités de paiement' : 'View payment instructions'}
-              </a>
+              <div className="crm-customer-instructions">
+                <h2>{copy.payment}</h2>
+                <p>{paymentInstructions}</p>
+              </div>
             ))}
         </section>
         <InvoiceDocument invoice={invoice} />

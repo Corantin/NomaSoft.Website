@@ -22,7 +22,7 @@ export default function InvoiceForm({
   projects,
   initialProject,
 }: {
-  projects: { id: string; title: string; customer: string }[];
+  projects: { id: string; title: string; customer: string; customerEmail: string }[];
   initialProject: string;
 }) {
   const [issuer, setIssuer] = useState<IssuerId>('nomasoft-inc');
@@ -38,6 +38,7 @@ export default function InvoiceForm({
   const [review, setReview] = useState<IssueInvoiceInput>();
   const [busy, setBusy] = useState(false);
   const currency = settings?.profile.currency ?? 'CAD';
+  const selectedProject = projects.find(({ id }) => id === project);
   const money = (cents: number) =>
     new Intl.NumberFormat('en-CA', { style: 'currency', currency }).format(cents / 100);
   const totals = invoiceAmounts(
@@ -95,6 +96,7 @@ export default function InvoiceForm({
       sources: selected,
       expectedSubtotalCents: totals.subtotalCents,
       customerName: String(values.get('customerName') ?? ''),
+      recipientEmail: String(values.get('recipientEmail') ?? ''),
       customerAddress: String(values.get('customerAddress') ?? ''),
       servicePeriod: String(values.get('servicePeriod') ?? ''),
     });
@@ -194,7 +196,18 @@ export default function InvoiceForm({
             required
             maxLength={180}
             key={project}
-            defaultValue={projects.find(({ id }) => id === project)?.customer}
+            defaultValue={selectedProject?.customer ?? ''}
+          />
+        </label>
+        <label className="crm-field">
+          <span>Send to email (optional)</span>
+          <input
+            type="email"
+            name="recipientEmail"
+            autoComplete="off"
+            maxLength={254}
+            key={project}
+            defaultValue={selectedProject?.customerEmail ?? ''}
           />
         </label>
         <label className="crm-field">

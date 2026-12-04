@@ -84,6 +84,7 @@ function fixture() {
   function makeInvoiceLegacy() {
     const stored = JSON.parse(raw);
     delete stored.invoices[0].input.language;
+    delete stored.invoices[0].input.recipientEmail;
     raw = JSON.stringify(stored);
   }
   return { billing, model, identity, state, update, issue, makeInvoiceLegacy };
@@ -111,8 +112,15 @@ test('billing data is private and issuer settings are independent and versioned'
 test('issuing snapshots the issuer and blocks stale totals and duplicate work', async () => {
   const { billing, update, issue, state } = fixture();
   const { revision } = await billing.saveIssuerSettings(admin, update);
-  const input = { ...issue, issuerRevision: revision };
+  const input = {
+    ...issue,
+    issuerRevision: revision,
+    recipientEmail: 'client@example.com',
+  };
   await assert.rejects(billing.issueInvoice(nonAdmin, input), { status: 403 });
+  await assert.rejects(
+    billing.issueInvoice(admin, { ...input, recipientEmail: 'invalid' }),
+  );
   state.entries[0].minutes = 1200;
   await assert.rejects(billing.issueInvoice(admin, input), { status: 409 });
   state.entries[0].minutes = 1440;
@@ -121,6 +129,10 @@ test('issuing snapshots the issuer and blocks stale totals and duplicate work', 
   assert.equal(invoice.gstCents, 8400);
   assert.equal(invoice.qstCents, 16758);
   assert.equal(invoice.totalCents, 193158);
+  assert.equal(
+    (await billing.getInvoice(admin, invoice.id)).input.recipientEmail,
+    input.recipientEmail,
+  );
   assert.deepEqual(await billing.issueInvoice(admin, input), invoice);
 
   await billing.saveIssuerSettings(admin, {
@@ -155,7 +167,12 @@ test('invoice print uses its saved language and older invoices remain French', a
       ...issue,
       issuerRevision: revision,
       ...(language === 'en'
-        ? { language, customerAddress: undefined, servicePeriod: undefined }
+        ? {
+            language,
+            customerAddress: undefined,
+            servicePeriod: undefined,
+            recipientEmail: 'sendto@example.com',
+          }
         : {}),
     };
     const invoice = await billing.issueInvoice(admin, input);
@@ -180,6 +197,7 @@ test('invoice print uses its saved language and older invoices remain French', a
     );
     const { default: Document } = invoiceDocument(model);
     const markup = renderToStaticMarkup(createElement(Document, { invoice: replay }));
+    assert.doesNotMatch(markup, /sendto@example\.com/);
     if (language === 'en') {
       assert.match(markup, /lang="en-CA"/);
       assert.match(markup, /<h1>Invoice<\/h1>/);
@@ -282,7 +300,7 @@ test('customer invoice links require a valid signature, show the selected balanc
   assert.match(markup, /1,500.00/);
   assert.match(markup, /Pay with Interac/);
   assert.match(markup, /etransfer.interac.ca\/payment-request\/test/);
-  assert.equal(markup.includes('Customer link and email'), false);
+  assert.doesNotMatch(markup, /Send to email/);
   await assert.rejects(
     billing.saveInvoiceDelivery(admin, {
       ...payment,
@@ -299,7 +317,12 @@ test('customer invoice links require a valid signature, show the selected balanc
   });
   assert.equal(cleared.customerUrl, saved.customerUrl);
   const manual = renderToStaticMarkup(await CustomerPage({ params: { token } }));
-  assert.match(manual, /View payment instructions/);
+  assert.match(manual, /id="interac-instructions"/);
+  assert.match(
+    manual,
+    /class="crm-customer-instructions"><h2>Payment instructions<\/h2><p>Paiement par virement/,
+  );
+  assert.doesNotMatch(manual, /View payment instructions/);
   assert.doesNotMatch(manual, /Pay with Interac/);
   await billing.saveInvoiceDelivery(admin, {
     ...payment,
@@ -451,7 +474,7 @@ test('issued invoices can be edited without changing totals and voiding revokes 
 });
 
 test('MCP billing discovery and calls use the authenticated actor', async () => {
-  const { billing, model, identity } = fixture();
+  const { billing, model, identity, update, issue } = fixture();
   const tools = load('lib/mcp/tools.ts', {
     '@/lib/mcp/oauth': { issuer: 'https://nomasoft.dev' },
     '@/lib/crm/billing-model': model,
@@ -501,4 +524,14 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
     arguments: { issuer: 'kevin' },
   });
   assert.equal(JSON.parse(response.result.content[0].text).profile.prefix, 'KM');
+  const { revision } = await billing.saveIssuerSettings(admin, update);
+  const recipientEmail = 'client@example.com';
+  const issued = await call(admin, 'tools/call', {
+    name: 'crm_issue_invoice',
+    arguments: { ...issue, issuerRevision: revision, recipientEmail },
+  });
+  assert.equal(
+    JSON.parse(issued.result.content[0].text).input.recipientEmail,
+    recipientEmail,
+  );
 });

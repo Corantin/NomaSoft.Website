@@ -21,7 +21,11 @@ export default async function InvoicePage({ params }: { params: { id: string } }
           >
             Edit invoice
           </Link>
-          <DeliveryForm invoiceId={invoice.id} initial={delivery} />
+          <DeliveryForm
+            invoiceId={invoice.id}
+            initial={delivery}
+            initialRecipient={invoice.input.recipientEmail ?? ''}
+          />
         </>
       )}
       <InvoiceDocument invoice={invoice} />

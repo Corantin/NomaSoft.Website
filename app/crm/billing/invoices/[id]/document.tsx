@@ -118,7 +118,7 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
             </dd>
           </div>
         </dl>
-        <section id="interac-instructions">
+        <section>
           <h2>{copy.payment}</h2>
           <p>{details.paymentInstructions}</p>
           {taxNote && <p>{taxNote}</p>}

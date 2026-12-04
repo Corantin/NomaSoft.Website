@@ -107,6 +107,7 @@ export const issueInvoiceInput = z.object({
   issuerRevision: z.uuid(),
   project: z.uuid(),
   customerName: z.string().trim().min(1).max(180),
+  recipientEmail: z.union([z.literal(''), z.email().trim().max(254)]).default(''),
   customerAddress: z.string().trim().max(400).default(''),
   servicePeriod: z.string().trim().max(180).default(''),
   taxTreatment: z.enum(taxTreatments),
@@ -138,7 +139,10 @@ export type Invoice = {
   edits?: { at: string; details: z.infer<typeof invoiceDocumentFields> }[];
   voidedAt?: string;
   emailReceipts?: InvoiceEmailReceipt[];
-  input: Omit<IssueInvoiceInput, 'language'> & { language?: InvoiceLanguage };
+  input: Omit<IssueInvoiceInput, 'language' | 'recipientEmail'> & {
+    language?: InvoiceLanguage;
+    recipientEmail?: string;
+  };
 };
 
 export function invoiceAmounts(

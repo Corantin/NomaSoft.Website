@@ -1,5 +1,6 @@
 'use client';
 
+import { ArrowUpRight, Check, Link2, Mail } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type { InvoiceEmailReceipt } from '@/lib/crm/billing-model';
 import { emailInvoice, saveDelivery } from '../../actions';
@@ -25,9 +26,11 @@ const sentAt = new Intl.DateTimeFormat('en-CA', {
 export default function DeliveryForm({
   invoiceId,
   initial,
+  initialRecipient,
 }: {
   invoiceId: string;
   initial: Delivery;
+  initialRecipient: string;
 }) {
   const [saved, setSaved] = useState(initial);
   const [balance, setBalance] = useState(
@@ -43,9 +46,9 @@ export default function DeliveryForm({
       undefined,
     ),
   );
-  const [recipient, setRecipient] = useState(lastEmail?.recipient ?? '');
+  const [recipient, setRecipient] = useState(lastEmail?.recipient ?? initialRecipient);
   const [requestId, setRequestId] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'save' | 'disable' | 'send' | null>(null);
   const [notice, setNotice] = useState<{ message: string; error: boolean }>();
   const balanceCents = Math.round(Number(balance) * 100);
   const dirty =
@@ -56,7 +59,7 @@ export default function DeliveryForm({
   async function update(enabled: boolean) {
     if (busy) return;
     setNotice(undefined);
-    setBusy(true);
+    setBusy(enabled ? 'save' : 'disable');
     try {
       const result = await saveDelivery({
         invoiceId,
@@ -85,7 +88,7 @@ export default function DeliveryForm({
         error: true,
       });
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
@@ -95,7 +98,7 @@ export default function DeliveryForm({
     const id = requestId || crypto.randomUUID();
     setRequestId(id);
     setNotice(undefined);
-    setBusy(true);
+    setBusy('send');
     try {
       const result = await emailInvoice({
         invoiceId,
@@ -109,11 +112,6 @@ export default function DeliveryForm({
         setLastEmail((latest) =>
           !latest || latest.acceptedAt < email.acceptedAt ? email : latest,
         );
-        setNotice({
-          message:
-            'Invoice email accepted for delivery to ' + result.data.recipient + '.',
-          error: false,
-        });
       } else setNotice({ message: result.error, error: true });
     } catch {
       setNotice({
@@ -121,34 +119,32 @@ export default function DeliveryForm({
         error: true,
       });
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
+  const emailHelp = !saved.customerUrl
+    ? 'Create the customer link to enable sending.'
+    : dirty
+      ? 'Save the payment details to send the updated link.'
+      : '';
+
   return (
     <section className="crm-billing-delivery" aria-labelledby="delivery-title">
-      <h2 id="delivery-title">Customer link and email</h2>
-      <p>
-        {lastEmail ? (
-          <>
-            Last email sent to <strong>{lastEmail.recipient}</strong> on{' '}
-            <time dateTime={lastEmail.acceptedAt}>
-              {sentAt.format(new Date(lastEmail.acceptedAt))}
-            </time>
-          </>
-        ) : (
-          'No invoice email recorded in the CRM.'
-        )}
-      </p>
-      <form
-        className="crm-billing-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void update(true);
-        }}
-      >
-        <fieldset disabled={busy}>
-          <legend>Payment page</legend>
+      <h2 id="delivery-title">Share invoice</h2>
+      <div className="crm-delivery-grid">
+        <form
+          className="crm-delivery-card"
+          aria-labelledby="payment-page-title"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void update(true);
+          }}
+        >
+          <h3 id="payment-page-title">
+            <Link2 size={16} aria-hidden="true" />
+            Payment page
+          </h3>
           <label className="crm-field">
             <span>Remaining balance (CAD)</span>
             <input
@@ -156,6 +152,7 @@ export default function DeliveryForm({
               min="0"
               step=".01"
               required
+              disabled={!!busy}
               value={balance}
               onChange={(event) => setBalance(event.target.value)}
             />
@@ -165,64 +162,112 @@ export default function DeliveryForm({
             <input
               type="url"
               maxLength={2048}
+              disabled={!!busy}
               value={interacUrl}
+              aria-describedby="interac-link-help"
               onChange={(event) => setInteracUrl(event.target.value)}
             />
           </label>
-          <p>
-            Use a checkout link issued for this balance. Customers with the NomaSoft link
-            can view the invoice.
+          <p id="interac-link-help" className="crm-delivery-help">
+            Paste an Interac payment request URL for this balance, or leave it blank to
+            show the invoice’s payment instructions.
           </p>
-        </fieldset>
-        <div className="crm-billing-actions">
-          <button className="crm-primary" disabled={busy}>
-            {saved.customerUrl ? 'Save payment details' : 'Create customer link'}
-          </button>
+          <div className="crm-billing-actions crm-delivery-actions">
+            <button
+              className="crm-primary"
+              disabled={!!busy || (!!saved.customerUrl && !dirty)}
+            >
+              {busy === 'save'
+                ? 'Saving…'
+                : saved.customerUrl
+                  ? 'Save changes'
+                  : 'Create customer link'}
+            </button>
+            {saved.customerUrl && (
+              <a
+                className="crm-link"
+                href={saved.customerUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open customer link <ArrowUpRight size={14} aria-hidden="true" />
+              </a>
+            )}
+          </div>
           {saved.customerUrl && (
             <button
               type="button"
-              className="crm-secondary"
-              disabled={busy}
+              className="crm-disable-customer-link"
+              disabled={!!busy}
               onClick={() => void update(false)}
             >
-              Disable customer link
+              {busy === 'disable' ? 'Disabling…' : 'Disable customer link'}
             </button>
           )}
-        </div>
-      </form>
-      {saved.customerUrl && (
-        <form className="crm-billing-form" onSubmit={send}>
-          <a
-            className="crm-link"
-            href={saved.customerUrl}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Open customer invoice
-          </a>
-          <fieldset disabled={busy || dirty}>
-            <legend>Email invoice</legend>
-            <label className="crm-field">
-              <span>Recipient email</span>
-              <input
-                type="email"
-                maxLength={254}
-                required
-                value={recipient}
-                onChange={(event) => {
-                  setRecipient(event.target.value);
-                  setRequestId('');
-                }}
-              />
-            </label>
-            {dirty && <p>Save the payment details before emailing.</p>}
-            <button className="crm-primary">
-              {busy ? 'Working…' : 'Send invoice email'}
-            </button>
-          </fieldset>
         </form>
+        <form
+          className="crm-delivery-card"
+          aria-labelledby="email-invoice-title"
+          onSubmit={send}
+        >
+          <h3 id="email-invoice-title">
+            <Mail size={16} aria-hidden="true" />
+            Email invoice
+          </h3>
+          <label className="crm-field">
+            <span>Send to email</span>
+            <input
+              type="email"
+              autoComplete="off"
+              maxLength={254}
+              required
+              disabled={!!busy}
+              value={recipient}
+              placeholder="client@example.com"
+              onChange={(event) => {
+                setRecipient(event.target.value);
+                setRequestId('');
+              }}
+            />
+          </label>
+          {emailHelp && (
+            <p id="email-send-help" className="crm-delivery-help">
+              {emailHelp}
+            </p>
+          )}
+          <div className="crm-billing-actions">
+            <button
+              className="crm-primary"
+              disabled={!!busy || !!emailHelp || !recipient.trim()}
+              aria-describedby={emailHelp ? 'email-send-help' : undefined}
+            >
+              {busy === 'send' ? 'Sending…' : 'Send invoice email'}
+            </button>
+          </div>
+          <div className="crm-delivery-status" role="status">
+            {lastEmail ? (
+              <>
+                <Check size={16} aria-hidden="true" />
+                <div>
+                  <p>
+                    Last sent to <strong>{lastEmail.recipient}</strong>
+                  </p>
+                  <time dateTime={lastEmail.acceptedAt}>
+                    {sentAt.format(new Date(lastEmail.acceptedAt))}
+                  </time>
+                </div>
+              </>
+            ) : (
+              <p>No invoice email recorded yet.</p>
+            )}
+          </div>
+        </form>
+      </div>
+      {notice && (
+        <p className="crm-delivery-notice" role={notice.error ? 'alert' : 'status'}>
+          {notice.message}
+        </p>
       )}
-      {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
     </section>
   );
 }

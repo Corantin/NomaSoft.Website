@@ -167,7 +167,7 @@ export const crmTools = [
   ),
   tool(
     'crm_issue_invoice',
-    'Issue an invoice from a selected issuer and reviewed work items. Set language to fr or en (French is the default). Only issue after the user has confirmed the invoice. Reuse the request UUID on retry.',
+    'Issue an invoice from a selected issuer and reviewed work items. Set language to fr or en (French is the default). Optionally save a recipientEmail for later sending. Only issue after the user has confirmed the invoice. Reuse the request UUID on retry.',
     issueInvoiceInput,
     false,
     (input, actor) => billingResult(() => issueInvoice(actor, input)),
