@@ -642,6 +642,7 @@
   gap: 6px;
 }
 .crm-hours-total,
+.crm-hours-unpaid,
 .crm-task-progress {
   display: inline-flex;
   align-items: center;
@@ -653,8 +654,13 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.crm-hours-total {
+.crm-hours-total,
+.crm-hours-unpaid {
   color: var(--muted);
+}
+.crm-hours-unpaid[data-outstanding='true'] {
+  color: #f0bc79;
+  background: rgb(240 188 121 / 12%);
 }
 .crm-task-controls {
   display: flex;

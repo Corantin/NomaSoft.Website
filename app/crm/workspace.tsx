@@ -31,6 +31,8 @@ import AgreementLedger from './agreement-ledger';
 import {
   models,
   acceptsPayments,
+  billsByTime,
+  unpaidMinutes,
   formatDuration,
   stages,
   type Board,
@@ -565,6 +567,8 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                         'Unknown project client';
                       const progress = board.progress?.[d.id];
                       const minutes = loggedMinutes && (loggedMinutes[d.id] ?? 0);
+                      const unpaid =
+                        minutes === null ? null : unpaidMinutes(d, minutes, payments);
                       return (
                         <article
                           className="crm-card"
@@ -602,14 +606,28 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                                     {progress.done}/{progress.total}
                                   </span>
                                 )}
+                                {minutes !== null && billsByTime(d.model) && (
+                                  <span
+                                    className="crm-hours-unpaid"
+                                    data-outstanding={unpaid !== null && unpaid > 0}
+                                    title={
+                                      unpaid === null
+                                        ? 'Set the hourly rate to apply recorded payments'
+                                        : 'Logged time outstanding after recorded payments'
+                                    }
+                                  >
+                                    {unpaid === null
+                                      ? 'Unpaid time unknown'
+                                      : formatDuration(unpaid) + ' unpaid'}
+                                  </span>
+                                )}
                                 {minutes !== null && (
                                   <span
                                     className="crm-hours-total"
                                     title="Total logged time"
                                   >
                                     <Clock size={14} aria-hidden="true" />
-                                    <span className="sr-only">Logged time </span>
-                                    {formatDuration(minutes)}
+                                    {formatDuration(minutes)} Total
                                   </span>
                                 )}
                               </span>
@@ -878,6 +896,32 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                 ))}
               </select>
             </Field>
+            {billsByTime(draft.deal.model) && (
+              <Field label="Hourly rate (CAD)">
+                <input
+                  key={draft.version}
+                  type="number"
+                  min=".01"
+                  max="1000000"
+                  step=".01"
+                  defaultValue={
+                    draft.deal.hourlyRateCents ? draft.deal.hourlyRateCents / 100 : ''
+                  }
+                  onChange={(e) => {
+                    const rate = e.currentTarget.valueAsNumber;
+                    setDraft((current) =>
+                      current && {
+                        ...current,
+                        deal: {
+                          ...current.deal,
+                          hourlyRateCents: Number.isFinite(rate) ? Math.round(rate * 100) : null,
+                        },
+                      },
+                    );
+                  }}
+                />
+              </Field>
+            )}
             <Field label="Scope">
               <textarea
                 value={draft.deal.scope}
@@ -951,6 +995,9 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
             </p>
             <h3>Agreement</h3>
             <strong>{selected.model}</strong>
+            {billsByTime(selected.model) && selected.hourlyRateCents && (
+              <p>{money(selected.hourlyRateCents)} / h</p>
+            )}
             <p>{selected.scope || 'No scope recorded'}</p>
             {selected.terms && <p>{selected.terms}</p>}
             {(acceptsPayments(selected.model) ||

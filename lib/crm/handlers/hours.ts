@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { hoursService } from '@/lib/crm/hours';
 import { crmRecords } from '@/lib/crm/board-store';
-import { work, editWork } from '@/lib/crm/model';
+import { work, editWork, unpaidMinutes } from '@/lib/crm/model';
 
 async function hours(
   id: string | null,
@@ -42,7 +42,7 @@ async function hours(
     );
   }
 }
-async function hoursSummary() {
+async function hoursSummary(includeUnpaid: boolean) {
   try {
     const [board, result] = await Promise.all([
       crmRecords(),
@@ -55,7 +55,21 @@ async function hoursSummary() {
       if (total !== undefined && Number.isSafeInteger(row.minutes) && row.minutes > 0)
         totals.set(row.engagementId, total + row.minutes);
     }
-    return NextResponse.json(Object.fromEntries(totals), {
+    const summary = includeUnpaid
+      ? Object.fromEntries(
+          board.engagements.map((project) => {
+            const totalMinutes = totals.get(project.id) ?? 0;
+            return [
+              project.id,
+              {
+                totalMinutes,
+                unpaidMinutes: unpaidMinutes(project, totalMinutes, board.payments),
+              },
+            ];
+          }),
+        )
+      : Object.fromEntries(totals);
+    return NextResponse.json(summary, {
       headers: { 'Cache-Control': 'private, no-store' },
     });
   } catch {
@@ -67,7 +81,9 @@ async function hoursSummary() {
 }
 export async function GET(req: NextRequest) {
   const params = req.nextUrl.searchParams;
-  return params.get('summary') === '1' ? hoursSummary() : hours(params.get('project'));
+  return params.get('summary') === '1'
+    ? hoursSummary(params.get('includeUnpaid') === '1')
+    : hours(params.get('project'));
 }
 export async function POST(req: NextRequest) {
   if (

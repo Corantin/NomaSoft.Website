@@ -62,7 +62,7 @@ export const crmTools = [
   ),
   tool(
     'crm_save_project',
-    'Create or edit a customer and project. Use UUIDs for new records and the latest board version. Preserve other fields when editing.',
+    'Create or edit a customer and project. Use UUIDs for new records and the latest board version. Hourly and prepaid projects can set hourlyRateCents in CAD cents per hour or clear it with null. Preserve other fields when editing.',
     edit.omit({ action: true }),
     false,
     (a) => board.POST(request('', { ...a, action: 'save' })),
@@ -132,10 +132,13 @@ export const crmTools = [
   ),
   tool(
     'crm_hours_summary',
-    'Read total logged minutes by project ID across all team members, including projects with zero time.',
-    z.object({}),
+    'Read total logged minutes by project ID across all team members, including projects with zero time. Set includeUnpaid to return totalMinutes and unpaidMinutes per project. A null unpaidMinutes means the project is not billed by time or a rate is needed to apply payments.',
+    z.object({ includeUnpaid: z.boolean().optional() }),
     true,
-    () => hours.GET(request('/hours?summary=1')),
+    ({ includeUnpaid }) =>
+      hours.GET(
+        request(includeUnpaid ? '/hours?summary=1&includeUnpaid=1' : '/hours?summary=1'),
+      ),
   ),
   tool(
     'crm_list_hours',

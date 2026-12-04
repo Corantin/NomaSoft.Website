@@ -66,6 +66,7 @@ export const engagement = z.object({
   owner: short,
   due: z.union([date, z.literal('')]),
   model: z.enum(models),
+  hourlyRateCents: z.number().int().positive().max(100000000).nullable().optional(),
   scope: note,
   terms: note,
   github: link,
@@ -131,6 +132,25 @@ export function formatDuration(minutes: number) {
   const remainder = minutes % 60;
   if (!remainder) return `${hours} h`;
   return hours ? `${hours} h ${remainder} min` : `${remainder} min`;
+}
+export function billsByTime(model: Engagement['model']) {
+  return model === 'Hourly' || model === 'Prepaid hours';
+}
+export function unpaidMinutes(
+  project: Engagement,
+  totalMinutes: number,
+  payments: readonly Payment[],
+): number | null {
+  if (!billsByTime(project.model)) return null;
+  if (!totalMinutes) return 0;
+  const paidCents = payments.reduce(
+    (sum, payment) => sum + (payment.engagementId === project.id ? payment.cents : 0),
+    0,
+  );
+  if (!paidCents) return totalMinutes;
+  if (!project.hourlyRateCents) return null;
+  const paidMinutes = Math.round((paidCents * 60) / project.hourlyRateCents);
+  return Math.max(0, totalMinutes - paidMinutes);
 }
 export function acceptsPayments(model: Engagement['model']) {
   return model !== 'Undecided' && model !== 'Exchange';
