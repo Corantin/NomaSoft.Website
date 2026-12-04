@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { billingSession } from '@/lib/crm/billing-session';
 import { getBillingOverview } from '@/lib/crm/billing-store';
 import InvoiceForm from './invoice-form';
+import InvoiceRowActions from './invoice-row-actions';
 
 export default async function BillingPage({
   searchParams,
@@ -28,22 +29,33 @@ export default async function BillingPage({
         <h2 id="invoice-history">Issued invoices</h2>
         {invoices.length === 0 && <p>No invoices issued yet.</p>}
         {invoices.map((invoice) => (
-          <Link
-            href={{ pathname: `/crm/billing/invoices/${invoice.id}` }}
-            className="crm-billing-history-row"
-            key={invoice.id}
-          >
-            <strong>{invoice.number}</strong>
-            <span>{invoice.customerName}</span>
-            <span>{invoice.issuedOn}</span>
-            <span>
-              {new Intl.NumberFormat('en-CA', {
-                style: 'currency',
-                currency: invoice.currency,
-              }).format(invoice.totalCents / 100)}{' '}
-              {invoice.currency}
-            </span>
-          </Link>
+          <div key={invoice.id} className="crm-invoice-history-entry">
+            <Link
+              href={{ pathname: `/crm/billing/invoices/${invoice.id}` }}
+              className="crm-billing-history-row"
+            >
+              <strong>
+                {invoice.number}
+                {invoice.voidedAt && <small className="crm-invoice-void">Void</small>}
+              </strong>
+              <span>{invoice.customerName}</span>
+              <span>{invoice.issuedOn}</span>
+              <span>
+                {new Intl.NumberFormat('en-CA', {
+                  style: 'currency',
+                  currency: invoice.currency,
+                }).format(invoice.totalCents / 100)}{' '}
+                {invoice.currency}
+              </span>
+            </Link>
+            {!invoice.voidedAt && (
+              <InvoiceRowActions
+                invoiceId={invoice.id}
+                number={invoice.number}
+                revision={invoice.documentRevision}
+              />
+            )}
+          </div>
         ))}
       </section>
     </>

@@ -1,16 +1,18 @@
-import { invoicePaymentInstructions, type Invoice } from '@/lib/crm/billing-model';
+import { invoiceDetails, type Invoice } from '@/lib/crm/billing-model';
 import PrintInvoice from './print';
 import { invoiceCopy } from './copy';
 
 export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
   const { profile, input } = invoice;
-  const language = input.language ?? 'fr';
+  const details = invoiceDetails(invoice);
+  const language = details.language;
   const copy = invoiceCopy[language];
   const money = (cents: number) =>
     new Intl.NumberFormat(copy.locale, {
       style: 'currency',
       currency: profile.currency,
     }).format(cents / 100);
+  const editedAt = invoice.edits?.at(-1)?.at;
   const taxNote = copy.taxes[input.taxTreatment];
 
   return (
@@ -27,9 +29,23 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
           <div>
             <h1>{copy.title}</h1>
             <strong>{invoice.number}</strong>
+            {invoice.voidedAt && (
+              <p>
+                <strong>{language === 'fr' ? 'Annulée' : 'Void'}</strong>
+              </p>
+            )}
             <p>
               {copy.issued} {invoice.issuedOn}
             </p>
+            {editedAt && (
+              <p>
+                {language === 'fr' ? 'Révisée le' : 'Revised on'}{' '}
+                {new Intl.DateTimeFormat(copy.locale, {
+                  timeZone: 'America/Toronto',
+                  dateStyle: 'medium',
+                }).format(new Date(editedAt))}
+              </p>
+            )}
             <p>
               {copy.due} {invoice.dueOn}
             </p>
@@ -37,9 +53,9 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
         </header>
         <section>
           <h2>{copy.customer}</h2>
-          <strong>{input.customerName}</strong>
-          {input.customerAddress && <p>{input.customerAddress}</p>}
-          {input.servicePeriod && <p>{input.servicePeriod}</p>}
+          <strong>{details.customerName}</strong>
+          {details.customerAddress && <p>{details.customerAddress}</p>}
+          {details.servicePeriod && <p>{details.servicePeriod}</p>}
         </section>
         <table>
           <thead>
@@ -54,7 +70,7 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
           <tbody>
             {invoice.lines.map((line, index) => (
               <tr key={index}>
-                <td>{line.description}</td>
+                <td>{details.lineDescriptions[index]}</td>
                 <td>
                   {line.minutes
                     ? new Intl.NumberFormat(copy.locale, {
@@ -98,7 +114,7 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
         </dl>
         <section id="interac-instructions">
           <h2>{copy.payment}</h2>
-          <p>{invoicePaymentInstructions(profile, language)}</p>
+          <p>{details.paymentInstructions}</p>
           {taxNote && <p>{taxNote}</p>}
         </section>
       </article>

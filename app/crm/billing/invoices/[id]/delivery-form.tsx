@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import type { InvoiceEmailReceipt } from '@/lib/crm/billing-model';
 import { emailInvoice, saveDelivery } from '../../actions';
 
 type Delivery = {
@@ -8,6 +9,7 @@ type Delivery = {
   customerUrl: string | null;
   balanceCents: number | null;
   interacUrl: string;
+  emailReceipts: InvoiceEmailReceipt[];
 };
 
 export default function DeliveryForm({
@@ -22,7 +24,12 @@ export default function DeliveryForm({
     initial.balanceCents === null ? '' : (initial.balanceCents / 100).toFixed(2),
   );
   const [interacUrl, setInteracUrl] = useState(initial.interacUrl);
-  const [recipient, setRecipient] = useState('');
+  const [recipient, setRecipient] = useState(
+    initial.emailReceipts.at(-1)?.recipient ?? '',
+  );
+  const [lastRecipient, setLastRecipient] = useState(
+    initial.emailReceipts.at(-1)?.recipient,
+  );
   const [requestId, setRequestId] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ message: string; error: boolean }>();
@@ -84,6 +91,7 @@ export default function DeliveryForm({
       });
       if (result.data) {
         setRequestId('');
+        setLastRecipient(result.data.recipient);
         setNotice({
           message:
             'Invoice email accepted for delivery to ' + result.data.recipient + '.',
@@ -103,6 +111,15 @@ export default function DeliveryForm({
   return (
     <section className="crm-billing-delivery" aria-labelledby="delivery-title">
       <h2 id="delivery-title">Customer link and email</h2>
+      <p>
+        {lastRecipient ? (
+          <>
+            Last email sent to <strong>{lastRecipient}</strong>
+          </>
+        ) : (
+          'No recipient recorded in the CRM.'
+        )}
+      </p>
       <form
         className="crm-billing-form"
         onSubmit={(event) => {

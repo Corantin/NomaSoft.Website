@@ -3,6 +3,8 @@ import { z } from 'zod/v4';
 import { issuer } from '@/lib/mcp/oauth';
 import { canManageBilling } from '@/lib/crm/identity';
 import {
+  editInvoiceInput,
+  invoiceDocumentRevision,
   invoiceDeliveryInput,
   invoiceEmailInput,
   issuerId,
@@ -13,6 +15,8 @@ import {
   BillingError,
   getBillingOverview,
   getInvoice,
+  editInvoice,
+  voidInvoice,
   getInvoiceDelivery,
   saveInvoiceDelivery,
   getInvoiceSources,
@@ -87,6 +91,23 @@ async function billingResult(operation: () => Promise<unknown>) {
 }
 
 export const crmTools = [
+  tool(
+    'crm_edit_invoice',
+    'Revise an issued invoice’s descriptive details while preserving its number, amounts, dates and original issuance record.',
+    editInvoiceInput,
+    false,
+    (input, actor) => billingResult(() => editInvoice(actor, input)),
+    canManageBilling,
+  ),
+  tool(
+    'crm_void_invoice',
+    'Void a confirmed invoice and revoke its customer link while retaining it in invoice history.',
+    invoiceDocumentRevision,
+    false,
+    (input, actor) => billingResult(() => voidInvoice(actor, input)),
+    canManageBilling,
+  ),
+
   tool(
     'crm_invoice_delivery',
     'Read the customer link, confirmed balance and payment request for an issued invoice. Treat customer links as private.',

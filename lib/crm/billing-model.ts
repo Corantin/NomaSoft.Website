@@ -134,6 +134,10 @@ export type Invoice = {
   qstCents: number;
   totalCents: number;
   delivery?: InvoiceDelivery;
+  documentRevision?: string;
+  edits?: { at: string; details: z.infer<typeof invoiceDocumentFields> }[];
+  voidedAt?: string;
+  emailReceipts?: InvoiceEmailReceipt[];
   input: Omit<IssueInvoiceInput, 'language'> & { language?: InvoiceLanguage };
 };
 
@@ -191,3 +195,43 @@ export type InvoiceDelivery = {
   balanceCents: number;
   interacUrl: string;
 };
+
+export const invoiceDocumentFields = z.object({
+  language: z.enum(invoiceLanguages),
+  customerName: z.string().trim().min(1).max(180),
+  customerAddress: z.string().trim().max(400),
+  servicePeriod: z.string().trim().max(180),
+  paymentInstructions: z.string().trim().min(1).max(600),
+  lineDescriptions: z.array(z.string().trim().min(1).max(600)).min(1).max(300),
+});
+
+export const invoiceDocumentRevision = z.object({
+  invoiceId: z.uuid(),
+  revision: z.union([z.literal(''), z.uuid()]),
+});
+
+export const editInvoiceInput = invoiceDocumentRevision.extend({
+  details: invoiceDocumentFields,
+});
+
+export type InvoiceEmailReceipt = {
+  id: string;
+  recipient: string;
+  requestId: string;
+  deliveryRevision: string;
+  acceptedAt: string;
+};
+
+export function invoiceDetails(invoice: Invoice): z.infer<typeof invoiceDocumentFields> {
+  const lastEdit = invoice.edits?.at(-1);
+  if (lastEdit) return lastEdit.details;
+  const language = invoice.input.language ?? 'fr';
+  return {
+    language,
+    customerName: invoice.input.customerName,
+    customerAddress: invoice.input.customerAddress ?? '',
+    servicePeriod: invoice.input.servicePeriod ?? '',
+    paymentInstructions: invoicePaymentInstructions(invoice.profile, language),
+    lineDescriptions: invoice.lines.map((line) => line.description),
+  };
+}

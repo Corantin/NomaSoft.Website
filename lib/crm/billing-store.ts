@@ -7,6 +7,10 @@ import { readTrackedHours } from './hours';
 import { coveredMinutesByEntry } from './model';
 import {
   defaultIssuer,
+  editInvoiceInput,
+  invoiceDocumentRevision,
+  invoiceDetails,
+  type InvoiceEmailReceipt,
   issueInvoiceInput,
   interacPaymentUrl,
   invoiceDeliveryInput,
@@ -113,16 +117,16 @@ export async function getBillingOverview(actor: unknown) {
         title,
         customer: board.customers.find(({ id }) => id === customerId)?.name ?? '',
       })),
-    invoices: [...records.invoices]
-      .reverse()
-      .map(({ id, number, issuedOn, input, totalCents, profile }) => ({
-        id,
-        number,
-        issuedOn,
-        customerName: input.customerName,
-        totalCents,
-        currency: profile.currency,
-      })),
+    invoices: [...records.invoices].reverse().map((invoice) => ({
+      id: invoice.id,
+      number: invoice.number,
+      issuedOn: invoice.issuedOn,
+      customerName: invoiceDetails(invoice).customerName,
+      totalCents: invoice.totalCents,
+      currency: invoice.profile.currency,
+      voidedAt: invoice.voidedAt,
+      documentRevision: invoice.documentRevision ?? '',
+    })),
   };
 }
 
@@ -169,7 +173,7 @@ async function projectSources(projectId: string, language: InvoiceLanguage = 'fr
 function billedSources(records: BillingRecords, project: string) {
   return new Set(
     records.invoices
-      .filter((invoice) => invoice.input.project === project)
+      .filter((invoice) => !invoice.voidedAt && invoice.input.project === project)
       .flatMap((invoice) => invoice.input.sources),
   );
 }
@@ -319,7 +323,7 @@ function publicInvoiceSignature(invoiceId: string, publicKey: string) {
 }
 
 export function publicInvoiceUrl(invoice: Invoice) {
-  const publicKey = invoice.delivery?.publicKey;
+  const publicKey = invoice.voidedAt ? null : invoice.delivery?.publicKey;
   if (!publicKey) return null;
   const signature = publicInvoiceSignature(invoice.id, publicKey);
   return 'https://nomasoft.dev/pay/' + invoice.id + '.' + publicKey + '.' + signature;
@@ -333,7 +337,8 @@ export async function readPublicInvoice(token: string) {
   if (!timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return null;
   const { records } = await readBilling();
   const invoice = records.invoices.find((item) => item.id === id);
-  if (!invoice?.delivery || invoice.delivery.publicKey !== publicKey) return null;
+  if (!invoice?.delivery || invoice.voidedAt || invoice.delivery.publicKey !== publicKey)
+    return null;
   return invoice;
 }
 
@@ -343,6 +348,7 @@ export function invoiceDeliveryView(invoice: Invoice) {
     customerUrl: publicInvoiceUrl(invoice),
     balanceCents: invoice.delivery?.balanceCents ?? null,
     interacUrl: invoice.delivery?.interacUrl ?? '',
+    emailReceipts: invoice.emailReceipts ?? [],
   };
 }
 
@@ -359,6 +365,7 @@ export async function saveInvoiceDelivery(actor: unknown, input: unknown) {
     const { records, raw } = await readBilling();
     const invoice = records.invoices.find((item) => item.id === data.invoiceId);
     if (!invoice) throw new BillingError('Invoice not found.', 404);
+    if (invoice.voidedAt) throw new BillingError('This invoice is void.', 409);
     const prior = invoice.delivery;
     const same =
       prior &&
@@ -402,4 +409,73 @@ export function invoiceInteracUrl(invoice: Invoice) {
   return interacPaymentUrl.safeParse(delivery.interacUrl).success
     ? delivery.interacUrl
     : null;
+}
+
+async function updateInvoice<T>(
+  actor: unknown,
+  id: string,
+  apply: (invoice: Invoice) => T,
+) {
+  requireBilling(actor);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const { records, raw } = await readBilling();
+    const invoice = records.invoices.find((item) => item.id === id);
+    if (!invoice) throw new BillingError('Invoice not found.', 404);
+    const result = apply(invoice);
+    const next = JSON.stringify(records);
+    if (next === raw || (await redisCommand(['EVAL', saveIfCurrent, 1, key, raw, next])))
+      return result;
+  }
+  throw new BillingError('Invoice changed. Reload and try again.', 409);
+}
+
+export async function editInvoice(actor: unknown, input: unknown) {
+  requireBilling(actor);
+  const { invoiceId, revision, details } = editInvoiceInput.parse(input);
+  return updateInvoice(actor, invoiceId, (invoice) => {
+    if (invoice.voidedAt) throw new BillingError('A void invoice cannot be edited.', 409);
+    if (JSON.stringify(invoiceDetails(invoice)) === JSON.stringify(details))
+      return invoice;
+    if ((invoice.documentRevision ?? '') !== revision)
+      throw new BillingError('The invoice changed. Reload before editing.', 409);
+    if (details.lineDescriptions.length !== invoice.lines.length)
+      throw new BillingError(
+        'Keep the existing invoice lines when editing descriptions.',
+      );
+    (invoice.edits ??= []).push({ at: new Date().toISOString(), details });
+    invoice.documentRevision = randomUUID();
+    if (invoice.delivery) invoice.delivery.revision = randomUUID();
+    return invoice;
+  });
+}
+
+export async function voidInvoice(actor: unknown, input: unknown) {
+  requireBilling(actor);
+  const { invoiceId, revision } = invoiceDocumentRevision.parse(input);
+  return updateInvoice(actor, invoiceId, (invoice) => {
+    if (invoice.voidedAt) return { id: invoice.id, voidedAt: invoice.voidedAt };
+    if ((invoice.documentRevision ?? '') !== revision)
+      throw new BillingError('The invoice changed. Reload before voiding.', 409);
+    invoice.voidedAt = new Date().toISOString();
+    invoice.documentRevision = randomUUID();
+    if (invoice.delivery) {
+      invoice.delivery.publicKey = null;
+      invoice.delivery.revision = randomUUID();
+    }
+    return { id: invoice.id, voidedAt: invoice.voidedAt };
+  });
+}
+
+export async function saveInvoiceEmailReceipt(
+  actor: unknown,
+  invoiceId: string,
+  receipt: InvoiceEmailReceipt,
+) {
+  return updateInvoice(actor, invoiceId, (invoice) => {
+    const receipts = (invoice.emailReceipts ??= []);
+    const previous = receipts.find((item) => item.requestId === receipt.requestId);
+    if (previous) return previous;
+    receipts.push(receipt);
+    return receipt;
+  });
 }

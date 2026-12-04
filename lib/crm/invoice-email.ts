@@ -1,6 +1,11 @@
 import 'server-only';
-import { invoiceEmailInput, type Invoice } from './billing-model';
-import { BillingError, getInvoice, publicInvoiceUrl } from './billing-store';
+import { invoiceDetails, invoiceEmailInput, type Invoice } from './billing-model';
+import {
+  BillingError,
+  getInvoice,
+  publicInvoiceUrl,
+  saveInvoiceEmailReceipt,
+} from './billing-store';
 
 function escapeHtml(value: string) {
   return value.replace(
@@ -13,7 +18,7 @@ function escapeHtml(value: string) {
 }
 
 export function invoiceEmail(invoice: Invoice, url: string, balanceCents: number) {
-  const french = invoice.input.language !== 'en';
+  const french = invoiceDetails(invoice).language === 'fr';
   const locale = french ? 'fr-CA' : 'en-CA';
   const title = (french ? 'Facture ' : 'Invoice ') + invoice.number;
   const subject = title + ' · NomaSoft';
@@ -69,6 +74,12 @@ export async function sendInvoiceEmail(actor: unknown, input: unknown) {
   const { invoiceId, revision, recipient, requestId } = invoiceEmailInput.parse(input);
   const invoice = await getInvoice(actor, invoiceId);
   if (!invoice) throw new BillingError('Invoice not found.', 404);
+  const prior = invoice.emailReceipts?.find((receipt) => receipt.requestId === requestId);
+  if (prior) {
+    if (prior.recipient !== recipient || prior.deliveryRevision !== revision)
+      throw new BillingError('This email request was already used.', 409);
+    return { id: prior.id, recipient: prior.recipient };
+  }
   const url = publicInvoiceUrl(invoice);
   if (!url || !invoice.delivery || invoice.delivery.revision !== revision)
     throw new BillingError(
@@ -115,5 +126,12 @@ export async function sendInvoiceEmail(actor: unknown, input: unknown) {
       'Email delivery could not be confirmed. Retry the same send.',
       502,
     );
-  return { id: result.id, recipient };
+  const receipt = await saveInvoiceEmailReceipt(actor, invoiceId, {
+    id: result.id,
+    recipient,
+    requestId,
+    deliveryRevision: revision,
+    acceptedAt: new Date().toISOString(),
+  });
+  return { id: receipt.id, recipient: receipt.recipient };
 }

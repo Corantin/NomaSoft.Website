@@ -208,3 +208,27 @@
     display: none;
   }
 }
+
+.crm-invoice-history-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.crm-invoice-history-entry .crm-billing-history-row {
+  border-bottom: 0;
+}
+.crm-invoice-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.crm-invoice-row-actions .crm-secondary {
+  width: 34px;
+  padding-inline: 0;
+}
+.crm-invoice-void {
+  margin-inline-start: 6px;
+  color: var(--muted);
+}

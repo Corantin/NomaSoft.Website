@@ -5,6 +5,8 @@ import { billingSession } from '@/lib/crm/billing-session';
 import { issuerId, type IssuerId } from '@/lib/crm/billing-model';
 import {
   BillingError,
+  editInvoice,
+  voidInvoice,
   getInvoiceSources,
   getIssuerSettings,
   issueInvoice,
@@ -51,4 +53,12 @@ export async function saveDelivery(input: unknown) {
 
 export async function emailInvoice(input: unknown) {
   return run((actor) => sendInvoiceEmail(actor, input));
+}
+
+export async function saveInvoiceEdits(input: unknown) {
+  return run((actor) => editInvoice(actor, input));
+}
+
+export async function cancelInvoice(input: unknown) {
+  return run((actor) => voidInvoice(actor, input));
 }

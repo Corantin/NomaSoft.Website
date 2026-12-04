@@ -1,4 +1,5 @@
 import { notFound } from 'next/navigation';
+import { invoiceDetails } from '@/lib/crm/billing-model';
 import { invoiceInteracUrl, readPublicInvoice } from '@/lib/crm/billing-store';
 import { CrmBrand } from '@/app/crm/brand';
 import InvoiceDocument from '@/app/crm/billing/invoices/[id]/document';
@@ -19,7 +20,7 @@ export default async function CustomerInvoicePage({
 }) {
   const invoice = await readPublicInvoice(params.token);
   if (!invoice?.delivery) notFound();
-  const language = invoice.input.language ?? 'fr';
+  const { language } = invoiceDetails(invoice);
   const french = language === 'fr';
   const locale = invoiceCopy[language].locale;
   const balanceCents = invoice.delivery.balanceCents;

@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { billingSession } from '@/lib/crm/billing-session';
 import { getInvoice, invoiceDeliveryView } from '@/lib/crm/billing-store';
@@ -12,7 +13,17 @@ export default async function InvoicePage({ params }: { params: { id: string } }
   const delivery = invoiceDeliveryView(invoice);
   return (
     <>
-      <DeliveryForm invoiceId={invoice.id} initial={delivery} />
+      {!invoice.voidedAt && (
+        <>
+          <Link
+            className="crm-link"
+            href={{ pathname: `/crm/billing/invoices/${invoice.id}/edit` }}
+          >
+            Edit invoice
+          </Link>
+          <DeliveryForm invoiceId={invoice.id} initial={delivery} />
+        </>
+      )}
       <InvoiceDocument invoice={invoice} />
     </>
   );

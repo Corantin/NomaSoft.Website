@@ -246,6 +246,7 @@ test('customer invoice links require a valid signature, show the selected balanc
     null,
   );
   const { default: CustomerPage } = load('app/pay/[token]/page.tsx', {
+    '@/lib/crm/billing-model': model,
     '@/lib/crm/billing-store': billing,
     '@/app/crm/brand': { CrmBrand: () => null },
     '@/app/crm/billing/invoices/[id]/document': invoiceDocument(model),
@@ -341,6 +342,13 @@ test('invoice email uses the saved balance, escapes issuer text, and sends throu
     recipient: request.recipient,
   });
   assert.equal(called.length, 1);
+  const savedReceipt = (await billing.getInvoiceDelivery(admin, invoice.id))
+    .emailReceipts[0];
+  assert.equal(savedReceipt.recipient, request.recipient);
+  assert.equal(savedReceipt.id, 'test-receipt');
+  await sendInvoiceEmail(admin, request);
+  assert.equal(called.length, 1);
+
   const [url, options] = called[0];
   assert.equal(url, 'https://api.resend.com/emails');
   assert.equal(
@@ -353,6 +361,69 @@ test('invoice email uses the saved balance, escapes issuer text, and sends throu
   assert.ok(email.html.includes(saved.customerUrl));
   assert.match(email.text, /1,500.00/);
   assert.deepEqual(email.to, [request.recipient]);
+});
+
+test('issued invoices can be edited without changing totals and voiding revokes the customer link', async () => {
+  const { billing, model, update, issue } = fixture();
+  const { revision: issuerRevision } = await billing.saveIssuerSettings(admin, update);
+  const original = await billing.issueInvoice(admin, { ...issue, issuerRevision });
+  const delivery = await billing.saveInvoiceDelivery(admin, {
+    invoiceId: original.id,
+    revision: '',
+    enabled: true,
+    balanceCents: 150000,
+    interacUrl: '',
+  });
+  const token = new URL(delivery.customerUrl).pathname.split('/').at(-1);
+  const input = {
+    invoiceId: original.id,
+    revision: '',
+    details: {
+      ...model.invoiceDetails(original),
+      paymentInstructions: 'Instructions corrigées',
+    },
+  };
+  await assert.rejects(billing.editInvoice(nonAdmin, input), { status: 403 });
+  const edited = await billing.editInvoice(admin, input);
+  assert.equal(edited.number, original.number);
+  assert.equal(edited.totalCents, original.totalCents);
+  assert.equal(edited.profile.paymentInstructions, original.profile.paymentInstructions);
+  assert.equal(
+    model.invoiceDetails(await billing.readPublicInvoice(token)).paymentInstructions,
+    'Instructions corrigées',
+  );
+  await assert.rejects(
+    billing.editInvoice(admin, {
+      ...input,
+      details: { ...input.details, paymentInstructions: 'Other instructions' },
+    }),
+    { status: 409 },
+  );
+  const { default: Document } = invoiceDocument(model);
+  assert.match(
+    renderToStaticMarkup(createElement(Document, { invoice: edited })),
+    /Instructions corrigées/,
+  );
+  await assert.rejects(
+    billing.voidInvoice(nonAdmin, {
+      invoiceId: edited.id,
+      revision: edited.documentRevision,
+    }),
+    { status: 403 },
+  );
+  await billing.voidInvoice(admin, {
+    invoiceId: edited.id,
+    revision: edited.documentRevision,
+  });
+  assert.equal(await billing.readPublicInvoice(token), null);
+  assert.ok((await billing.getInvoice(admin, edited.id)).voidedAt);
+  assert.equal((await billing.getInvoiceSources(admin, project)).length, 1);
+  const replacement = await billing.issueInvoice(admin, {
+    ...issue,
+    issuerRevision,
+    requestId: '11111111-1111-4111-8111-111111111113',
+  });
+  assert.equal(replacement.number, 'NS-0002');
 });
 
 test('MCP billing discovery and calls use the authenticated actor', async () => {
