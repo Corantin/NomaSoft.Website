@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { command } from '@/lib/crm/model';
+import { HoursUnavailable } from '@/lib/crm/hours';
 import { redisPipeline, projectTaskKey } from '@/lib/crm/redis';
 import { taskProgress } from '@/lib/crm/task';
 import {
@@ -31,6 +32,11 @@ async function boardResponse(cmd?: Exclude<z.infer<typeof command>, { action: 'w
   } catch (error) {
     if (error instanceof BoardConflict)
       return NextResponse.json({ error: 'The board changed.' }, { status: 409 });
+    if (error instanceof HoursUnavailable)
+      return NextResponse.json(
+        { error: 'Could not verify the hours covered by this payment. Try again.' },
+        { status: 502 },
+      );
     if (error instanceof InvalidBillingModel)
       return NextResponse.json(
         { error: 'This billing model does not support this operation.' },

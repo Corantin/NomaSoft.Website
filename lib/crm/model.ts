@@ -136,21 +136,53 @@ export function formatDuration(minutes: number) {
 export function billsByTime(model: Engagement['model']) {
   return model === 'Hourly' || model === 'Prepaid hours';
 }
-export function unpaidMinutes(
+export type TrackedHours = { id: string; engagementId: string; minutes: number };
+export type ProjectHours = {
+  totalMinutes: number;
+  paidMinutes: number | null;
+  unpaidMinutes: number | null;
+};
+export function coveredMinutesByEntry(projectId: string, payments: readonly Payment[]) {
+  const covered = new Map<string, number>();
+  for (const payment of payments) {
+    if (payment.engagementId !== projectId) continue;
+    for (const entry of payment.coveredHours ?? []) {
+      covered.set(entry.id, Math.max(covered.get(entry.id) ?? 0, entry.minutes));
+    }
+  }
+  return covered;
+}
+export function projectHours(
   project: Engagement,
-  totalMinutes: number,
+  entries: readonly TrackedHours[],
   payments: readonly Payment[],
-): number | null {
-  if (!billsByTime(project.model)) return null;
-  if (!totalMinutes) return 0;
-  const paidCents = payments.reduce(
-    (sum, payment) => sum + (payment.engagementId === project.id ? payment.cents : 0),
-    0,
+): ProjectHours {
+  const totalMinutes = entries.reduce((sum, entry) => sum + entry.minutes, 0);
+  const projectPayments = payments.filter(
+    (payment) => payment.engagementId === project.id,
   );
-  if (!paidCents) return totalMinutes;
-  if (!project.hourlyRateCents) return null;
-  const paidMinutes = Math.round((paidCents * 60) / project.hourlyRateCents);
-  return Math.max(0, totalMinutes - paidMinutes);
+  let paidMinutes: number | null = null;
+  if (projectPayments.some((payment) => payment.coveredHours !== undefined)) {
+    const covered = coveredMinutesByEntry(project.id, projectPayments);
+    paidMinutes = entries.reduce(
+      (sum, entry) => sum + Math.min(entry.minutes, covered.get(entry.id) ?? 0),
+      0,
+    );
+  } else if (acceptsPayments(project.model)) {
+    // Older payments did not record which time entries they covered.
+    const paidCents = projectPayments.reduce((sum, payment) => sum + payment.cents, 0);
+    if (!paidCents || !totalMinutes) paidMinutes = 0;
+    else if (billsByTime(project.model) && project.hourlyRateCents)
+      paidMinutes = Math.min(
+        totalMinutes,
+        Math.round((paidCents * 60) / project.hourlyRateCents),
+      );
+  }
+  return {
+    totalMinutes,
+    paidMinutes,
+    unpaidMinutes: paidMinutes === null ? null : totalMinutes - paidMinutes,
+  };
 }
 export function acceptsPayments(model: Engagement['model']) {
   return model !== 'Undecided' && model !== 'Exchange';
@@ -175,7 +207,9 @@ export const command = z.discriminatedUnion('action', [
 export type Client = z.infer<typeof customer>;
 export type ProjectLink = z.infer<typeof projectLink>;
 export type Engagement = z.infer<typeof engagement> & { links?: ProjectLink[] };
-export type Payment = z.infer<typeof payment>;
+export type Payment = z.infer<typeof payment> & {
+  coveredHours?: Pick<TrackedHours, 'id' | 'minutes'>[];
+};
 export type Board = {
   progress?: Record<string, { done: number; total: number; nextAction: string }>;
   customers: Client[];

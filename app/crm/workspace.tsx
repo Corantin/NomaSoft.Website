@@ -12,6 +12,8 @@ import {
   ArrowRight,
   CalendarDays,
   Clock,
+  Hourglass,
+  Wallet,
   ListChecks,
   GripVertical,
   Globe,
@@ -32,7 +34,7 @@ import {
   models,
   acceptsPayments,
   billsByTime,
-  unpaidMinutes,
+  type ProjectHours,
   formatDuration,
   stages,
   type Board,
@@ -264,7 +266,7 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
     },
     [],
   );
-  const [loggedMinutes, setLoggedMinutes] = useState<Record<string, number> | null>(null);
+  const [hours, setHours] = useState<Record<string, ProjectHours> | null>(null);
   const [hoursRevision, setHoursRevision] = useState(0);
   const refreshHours = useCallback(
     () => setHoursRevision((revision) => revision + 1),
@@ -275,13 +277,13 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
     const controller = new AbortController();
     async function loadTotals() {
       try {
-        const response = await fetch('/api/crm/hours?summary=1', {
+        const response = await fetch('/api/crm/hours?summary=1&includeUnpaid=1', {
           cache: 'no-store',
           signal: controller.signal,
         });
         if (!response.ok) return;
         const totals = await response.json();
-        if (!controller.signal.aborted) setLoggedMinutes(totals);
+        if (!controller.signal.aborted) setHours(totals);
       } catch {
         // Keep the last successfully loaded totals if the sheet is unavailable.
       }
@@ -328,7 +330,8 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
       const board = lastSnapshot.current;
       lastSnapshot.current = data;
       setBoard(data);
-      if (!body || conflict) refreshHours();
+      const action = (body as { action?: string } | undefined)?.action;
+      if (!body || conflict || action === 'payment' || action === 'save') refreshHours();
       if (conflict && board) {
         setDraft((current) => refreshDraft(current, board, data));
         setMove((current) => refreshDraft(current, board, data));
@@ -374,6 +377,59 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
       .includes(search.toLowerCase()),
   );
   const open = deals.filter((d) => d.stage !== 'Closed');
+  const openIds = new Set(open.map(({ id }) => id));
+  const openHours = open.reduce(
+    (totals, project) => {
+      const summary = hours?.[project.id];
+      totals.logged += summary?.totalMinutes ?? 0;
+      totals.unpaid += summary?.unpaidMinutes ?? 0;
+      if (summary?.unpaidMinutes === null && acceptsPayments(project.model))
+        totals.hasUnknownUnpaid = true;
+      return totals;
+    },
+    { logged: 0, unpaid: 0, hasUnknownUnpaid: false },
+  );
+  const received = payments.reduce(
+    (sum, payment) => sum + (openIds.has(payment.engagementId) ? payment.cents : 0),
+    0,
+  );
+  const taskTotals = open.reduce(
+    (totals, project) => {
+      totals.done += board?.progress?.[project.id]?.done ?? 0;
+      totals.total += board?.progress?.[project.id]?.total ?? 0;
+      return totals;
+    },
+    { done: 0, total: 0 },
+  );
+  const insights = [
+    {
+      label: 'Time logged',
+      value: hours ? formatDuration(openHours.logged) : '—',
+      Icon: Clock,
+      tone: 'lavender',
+    },
+    {
+      label: 'Unpaid time',
+      value:
+        hours && (!openHours.hasUnknownUnpaid || openHours.unpaid)
+          ? (openHours.hasUnknownUnpaid ? '≥ ' : '') + formatDuration(openHours.unpaid)
+          : '—',
+      title: openHours.hasUnknownUnpaid
+        ? 'Some older payments have unknown hour coverage'
+        : undefined,
+      Icon: Hourglass,
+      tone: 'peach',
+    },
+    { label: 'Payments received', value: money(received), Icon: Wallet, tone: 'mint' },
+    {
+      label: 'Tasks done',
+      value: open.every(({ id }) => board?.progress?.[id])
+        ? `${taskTotals.done}/${taskTotals.total}`
+        : '—',
+      Icon: ListChecks,
+      tone: 'blue',
+    },
+  ];
   function close() {
     if (busy) return;
     if (logTimeProject) setLogTimeUrl('');
@@ -446,6 +502,21 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
               </p>
             )}
           </div>
+          {board && (
+            <dl className="crm-insights" aria-label="Open project totals">
+              {insights.map(({ label, value, Icon, tone, title }) => (
+                <div className="crm-insight" data-tone={tone} key={label} title={title}>
+                  <dt>
+                    <span className="crm-insight-icon">
+                      <Icon size={16} aria-hidden="true" />
+                    </span>
+                    <span>{label}</span>
+                  </dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
           <button className="crm-primary" disabled={!board || busy} onClick={() => add()}>
             <Plus size={17} /> Add project
           </button>
@@ -566,9 +637,8 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                         clients.find((c) => c.id === d.customerId)?.name ||
                         'Unknown project client';
                       const progress = board.progress?.[d.id];
-                      const minutes = loggedMinutes && (loggedMinutes[d.id] ?? 0);
-                      const unpaid =
-                        minutes === null ? null : unpaidMinutes(d, minutes, payments);
+                      const minutes = hours?.[d.id]?.totalMinutes ?? null;
+                      const unpaid = hours?.[d.id]?.unpaidMinutes ?? null;
                       return (
                         <article
                           className="crm-card"
@@ -606,21 +676,22 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                                     {progress.done}/{progress.total}
                                   </span>
                                 )}
-                                {minutes !== null && billsByTime(d.model) && (
-                                  <span
-                                    className="crm-hours-unpaid"
-                                    data-outstanding={unpaid !== null && unpaid > 0}
-                                    title={
-                                      unpaid === null
-                                        ? 'Set the hourly rate to apply recorded payments'
-                                        : 'Logged time outstanding after recorded payments'
-                                    }
-                                  >
-                                    {unpaid === null
-                                      ? 'Unpaid time unknown'
-                                      : formatDuration(unpaid) + ' unpaid'}
-                                  </span>
-                                )}
+                                {minutes !== null &&
+                                  (unpaid !== null || acceptsPayments(d.model)) && (
+                                    <span
+                                      className="crm-hours-unpaid"
+                                      data-outstanding={unpaid !== null && unpaid > 0}
+                                      title={
+                                        unpaid === null
+                                          ? 'Coverage is unknown for older payments'
+                                          : 'Logged time outstanding after recorded payments'
+                                      }
+                                    >
+                                      {unpaid === null
+                                        ? 'Unpaid time unknown'
+                                        : formatDuration(unpaid) + ' unpaid'}
+                                    </span>
+                                  )}
                                 {minutes !== null && (
                                   <span
                                     className="crm-hours-total"
@@ -1064,6 +1135,7 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                       <Field label="Payment reference">
                         <input name="reference" />
                       </Field>
+                      <p>Saving marks all time already logged on this project as paid.</p>
                       <button className="crm-secondary" disabled={busy}>
                         Save payment
                       </button>

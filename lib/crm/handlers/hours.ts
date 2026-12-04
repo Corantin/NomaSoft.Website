@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { hoursService } from '@/lib/crm/hours';
+import { hoursService, readTrackedHours } from '@/lib/crm/hours';
 import { crmRecords } from '@/lib/crm/board-store';
-import { work, editWork, unpaidMinutes } from '@/lib/crm/model';
+import { work, editWork, projectHours, type TrackedHours } from '@/lib/crm/model';
 
 async function hours(
   id: string | null,
@@ -44,31 +44,21 @@ async function hours(
 }
 async function hoursSummary(includeUnpaid: boolean) {
   try {
-    const [board, result] = await Promise.all([
-      crmRecords(),
-      hoursService({ action: 'read' }),
-    ]);
-    if (!Array.isArray(result.work)) throw Error();
-    const totals = new Map<string, number>(board.engagements.map(({ id }) => [id, 0]));
-    for (const row of result.work) {
-      const total = totals.get(row?.engagementId);
-      if (total !== undefined && Number.isSafeInteger(row.minutes) && row.minutes > 0)
-        totals.set(row.engagementId, total + row.minutes);
-    }
-    const summary = includeUnpaid
-      ? Object.fromEntries(
-          board.engagements.map((project) => {
-            const totalMinutes = totals.get(project.id) ?? 0;
-            return [
-              project.id,
-              {
-                totalMinutes,
-                unpaidMinutes: unpaidMinutes(project, totalMinutes, board.payments),
-              },
-            ];
-          }),
-        )
-      : Object.fromEntries(totals);
+    const [board, entries] = await Promise.all([crmRecords(), readTrackedHours()]);
+    const byProject = new Map<string, TrackedHours[]>(
+      board.engagements.map(({ id }) => [id, []]),
+    );
+    for (const entry of entries) byProject.get(entry.engagementId)?.push(entry);
+    const summary = Object.fromEntries(
+      board.engagements.map((project) => {
+        const hours = projectHours(
+          project,
+          byProject.get(project.id) ?? [],
+          board.payments,
+        );
+        return [project.id, includeUnpaid ? hours : hours.totalMinutes];
+      }),
+    );
     return NextResponse.json(summary, {
       headers: { 'Cache-Control': 'private, no-store' },
     });

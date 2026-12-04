@@ -1,7 +1,8 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod/v4';
-import { acceptsPayments, command, type Board } from './model';
+import { acceptsPayments, command, coveredMinutesByEntry, type Board } from './model';
+import { readTrackedHours } from './hours';
 import { projectTaskKey, redisCommand } from './redis';
 
 type Records = Pick<
@@ -79,7 +80,7 @@ function put<T extends { id: string }>(list: T[], row: T) {
   if (index < 0) list.push(row);
   else list[index] = row;
 }
-function change(records: Records, cmd: Change) {
+async function change(records: Records, cmd: Change, loadHours: typeof readTrackedHours) {
   if ('version' in cmd && cmd.version !== records.version) throw new BoardConflict();
   const project = (id: string) => {
     const found = records.engagements.find((row) => row.id === id);
@@ -122,13 +123,20 @@ function change(records: Records, cmd: Change) {
         throw new InvalidBillingModel();
       records.charges.push(cmd.charge);
       break;
-    case 'payment':
-      project(cmd.payment.engagementId);
+    case 'payment': {
+      const { id, model } = project(cmd.payment.engagementId);
       if (records.payments.some((row) => row.id === cmd.payment.id)) return false;
-      if (!acceptsPayments(project(cmd.payment.engagementId).model))
-        throw new InvalidBillingModel();
-      records.payments.push(cmd.payment);
+      if (!acceptsPayments(model)) throw new InvalidBillingModel();
+      const covered = coveredMinutesByEntry(id, records.payments);
+      const coveredHours = (await loadHours())
+        .filter(
+          (entry) =>
+            entry.engagementId === id && entry.minutes > (covered.get(entry.id) ?? 0),
+        )
+        .map(({ id: entryId, minutes }) => ({ id: entryId, minutes }));
+      records.payments.push({ ...cmd.payment, coveredHours });
       break;
+    }
   }
   records.version = randomUUID();
   return true;
@@ -136,11 +144,13 @@ function change(records: Records, cmd: Change) {
 const compareAndSet =
   "if redis.call('GET',KEYS[1]) ~= ARGV[1] then return 0 end redis.call('SET',KEYS[1],ARGV[2]) return 1";
 export async function crmRecords(cmd?: Change): Promise<Records> {
+  let hours: ReturnType<typeof readTrackedHours> | undefined;
+  const loadHours = () => (hours ??= readTrackedHours());
   for (let attempt = 0; attempt < 4; attempt++) {
     const raw = await snapshot();
     const records: Records = JSON.parse(raw);
     if (await migrateActions(raw, records)) continue;
-    if (!cmd || !change(records, cmd)) return records;
+    if (!cmd || !(await change(records, cmd, loadHours))) return records;
     if (await redisCommand(['EVAL', compareAndSet, 1, key, raw, JSON.stringify(records)]))
       return records;
   }

@@ -104,7 +104,7 @@ export const crmTools = [
   ),
   tool(
     'crm_record_payment',
-    'Record a payment received in CAD cents on a fixed-installment, hourly, prepaid hours or maintenance retainer project. Reuse its UUID on retry.',
+    'Record a payment in CAD cents and mark the hours already logged on that project as paid. Reuse its UUID on retry.',
     receive.omit({ action: true }),
     false,
     (a) => board.POST(request('', { ...a, action: 'payment' })),
@@ -132,7 +132,7 @@ export const crmTools = [
   ),
   tool(
     'crm_hours_summary',
-    'Read total logged minutes by project ID across all team members, including projects with zero time. Set includeUnpaid to return totalMinutes and unpaidMinutes per project. A null unpaidMinutes means the project is not billed by time or a rate is needed to apply payments.',
+    'Read total logged minutes by project ID across all team members, including projects with zero time. Set includeUnpaid to return totalMinutes, paidMinutes, and unpaidMinutes per project. Paid and unpaid minutes can be null when payment coverage is unknown or does not apply.',
     z.object({ includeUnpaid: z.boolean().optional() }),
     true,
     ({ includeUnpaid }) =>
