@@ -55,7 +55,7 @@ function tool<S extends z.ZodObject>(
 export const crmTools = [
   tool(
     'crm_board',
-    'Read all projects and customers, labeled project links with IDs and URLs, stages, next actions, task counts, installments, payments and the current board version. Filter the result for board search or closed projects.',
+    'Read all projects and customers, labeled project links with IDs and URLs, stages, next actions, task counts, installments, payments, fixed-installment totals and the current board version. Filter the result for board search or closed projects.',
     z.object({}),
     true,
     () => board.GET(),
@@ -90,7 +90,7 @@ export const crmTools = [
   ),
   tool(
     'crm_add_installment',
-    'Add an installment in CAD cents to a fixed-installment project. Reuse its UUID on retry.',
+    'Add an installment in CAD cents to a fixed-installment project. Use an empty due date for milestone-based installments without a calendar date. Reuse its UUID on retry.',
     addCharge.omit({ action: true }),
     false,
     (a) => board.POST(request('', { ...a, action: 'charge' })),
@@ -104,7 +104,7 @@ export const crmTools = [
   ),
   tool(
     'crm_record_payment',
-    'Record a payment in CAD cents and mark the hours already logged on that project as paid. Reuse its UUID on retry.',
+    'Record a payment in CAD cents. For hourly and prepaid-hours projects, mark the hours already logged on that project as paid. Reuse its UUID on retry.',
     receive.omit({ action: true }),
     false,
     (a) => board.POST(request('', { ...a, action: 'payment' })),

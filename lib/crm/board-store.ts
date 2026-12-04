@@ -1,7 +1,13 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod/v4';
-import { acceptsPayments, command, coveredMinutesByEntry, type Board } from './model';
+import {
+  acceptsPayments,
+  billsByTime,
+  command,
+  coveredMinutesByEntry,
+  type Board,
+} from './model';
 import { readTrackedHours } from './hours';
 import { projectTaskKey, redisCommand } from './redis';
 
@@ -127,14 +133,17 @@ async function change(records: Records, cmd: Change, loadHours: typeof readTrack
       const { id, model } = project(cmd.payment.engagementId);
       if (records.payments.some((row) => row.id === cmd.payment.id)) return false;
       if (!acceptsPayments(model)) throw new InvalidBillingModel();
-      const covered = coveredMinutesByEntry(id, records.payments);
-      const coveredHours = (await loadHours())
-        .filter(
-          (entry) =>
-            entry.engagementId === id && entry.minutes > (covered.get(entry.id) ?? 0),
-        )
-        .map(({ id: entryId, minutes }) => ({ id: entryId, minutes }));
-      records.payments.push({ ...cmd.payment, coveredHours });
+      const payment: Board['payments'][number] = { ...cmd.payment };
+      if (billsByTime(model)) {
+        const covered = coveredMinutesByEntry(id, records.payments);
+        payment.coveredHours = (await loadHours())
+          .filter(
+            (entry) =>
+              entry.engagementId === id && entry.minutes > (covered.get(entry.id) ?? 0),
+          )
+          .map(({ id: entryId, minutes }) => ({ id: entryId, minutes }));
+      }
+      records.payments.push(payment);
       break;
     }
   }

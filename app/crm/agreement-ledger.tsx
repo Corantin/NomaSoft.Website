@@ -4,6 +4,7 @@ import {
   timeMembers,
   timeMember,
   formatDuration,
+  installmentTotals,
   type Board,
   type Engagement,
   type editWork,
@@ -48,10 +49,10 @@ export default function AgreementLedger({
   const fixed = deal.model === 'Fixed installments';
   const projectClient = board.customers.find((client) => client.id === deal.customerId);
   const charges = board.charges.filter((c) => c.engagementId === deal.id);
-  const paid = board.payments
-    .filter((p) => p.engagementId === deal.id)
-    .reduce((s, p) => s + p.cents, 0);
-  const balance = charges.filter((c) => c.issued).reduce((s, c) => s + c.cents, 0) - paid;
+  const { totalCents, paidCents, remainingCents, issuedBalanceCents } = installmentTotals(
+    charges,
+    board.payments.filter((payment) => payment.engagementId === deal.id),
+  );
   const [work, setWork] = useState<(typeof editWork._output.previous)[]>([]);
   const [hoursBusy, setHoursBusy] = useState(true);
   const [hoursError, setHoursError] = useState('');
@@ -246,16 +247,27 @@ export default function AgreementLedger({
       {(fixed || charges.length > 0) && (
         <>
           <h3>Installments</h3>
-          <p>
-            {balance >= 0 ? 'Outstanding' : 'Credit'} on this project ·{' '}
-            <strong>{cad(Math.abs(balance))}</strong>
-          </p>
+          {fixed && totalCents > 0 && (
+            <p>
+              <strong>{cad(paidCents)}</strong> paid of {cad(totalCents)} ·{' '}
+              <strong>{cad(remainingCents)}</strong> remaining
+            </p>
+          )}
+          {charges.some((charge) => charge.issued) && (
+            <p>
+              {issuedBalanceCents >= 0
+                ? 'Issued balance'
+                : 'Credit against issued installments'}{' '}
+              · <strong>{cad(Math.abs(issuedBalanceCents))}</strong>
+            </p>
+          )}
           {charges.map((c) => (
             <div className="crm-ledger-row" key={c.id}>
               <span>
                 <strong>{c.label}</strong>
                 <small>
-                  {c.due} · {cad(c.cents)}
+                  {c.due && c.due + ' · '}
+                  {cad(c.cents)}
                 </small>
               </span>
               {c.issued ? (
@@ -291,8 +303,8 @@ export default function AgreementLedger({
                   <input required type="number" min=".01" step=".01" name="amount" />
                 </label>
                 <label className="crm-field">
-                  Due date
-                  <input required type="date" name="date" />
+                  Due date (optional)
+                  <input type="date" name="date" />
                 </label>
               </div>
               <button className="crm-secondary" disabled={busy}>

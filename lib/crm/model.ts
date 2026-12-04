@@ -96,7 +96,7 @@ export const charge = z.object({
   id,
   engagementId: id,
   label: required,
-  due: date,
+  due: z.union([date, z.literal('')]),
   cents: z.number().int().positive().max(10000000000),
   issued: z.boolean(),
 });
@@ -162,17 +162,20 @@ export function projectHours(
     (payment) => payment.engagementId === project.id,
   );
   let paidMinutes: number | null = null;
+  if (!billsByTime(project.model)) {
+    return { totalMinutes, paidMinutes: null, unpaidMinutes: null };
+  }
   if (projectPayments.some((payment) => payment.coveredHours !== undefined)) {
     const covered = coveredMinutesByEntry(project.id, projectPayments);
     paidMinutes = entries.reduce(
       (sum, entry) => sum + Math.min(entry.minutes, covered.get(entry.id) ?? 0),
       0,
     );
-  } else if (acceptsPayments(project.model)) {
+  } else {
     // Older payments did not record which time entries they covered.
     const paidCents = projectPayments.reduce((sum, payment) => sum + payment.cents, 0);
     if (!paidCents || !totalMinutes) paidMinutes = 0;
-    else if (billsByTime(project.model) && project.hourlyRateCents)
+    else if (project.hourlyRateCents)
       paidMinutes = Math.min(
         totalMinutes,
         Math.round((paidCents * 60) / project.hourlyRateCents),
@@ -210,7 +213,25 @@ export type Engagement = z.infer<typeof engagement> & { links?: ProjectLink[] };
 export type Payment = z.infer<typeof payment> & {
   coveredHours?: Pick<TrackedHours, 'id' | 'minutes'>[];
 };
+export function installmentTotals(
+  charges: readonly z.infer<typeof charge>[],
+  payments: readonly Payment[],
+) {
+  const totalCents = charges.reduce((total, charge) => total + charge.cents, 0);
+  const paidCents = payments.reduce((total, payment) => total + payment.cents, 0);
+  const issuedCents = charges.reduce(
+    (total, charge) => total + (charge.issued ? charge.cents : 0),
+    0,
+  );
+  return {
+    totalCents,
+    paidCents,
+    remainingCents: Math.max(0, totalCents - paidCents),
+    issuedBalanceCents: issuedCents - paidCents,
+  };
+}
 export type Board = {
+  installmentProgress?: Record<string, ReturnType<typeof installmentTotals>>;
   progress?: Record<string, { done: number; total: number; nextAction: string }>;
   customers: Client[];
   engagements: Engagement[];

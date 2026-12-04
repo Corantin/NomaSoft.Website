@@ -62,10 +62,12 @@ const boardStages = [
 ] as const;
 const partners = ['Corantin', 'Kafan'];
 const sharedTeam = partners.join(' & ');
-const money = (cents: number) =>
-  new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(
-    cents / 100,
-  );
+const money = (cents: number, compact = false) =>
+  new Intl.NumberFormat('en-CA', {
+    style: 'currency',
+    currency: 'CAD',
+    minimumFractionDigits: compact && cents % 100 === 0 ? 0 : 2,
+  }).format(cents / 100);
 const initials = (name: string) =>
   name
     .trim()
@@ -383,7 +385,7 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
       const summary = hours?.[project.id];
       totals.logged += summary?.totalMinutes ?? 0;
       totals.unpaid += summary?.unpaidMinutes ?? 0;
-      if (summary?.unpaidMinutes === null && acceptsPayments(project.model))
+      if (summary?.unpaidMinutes === null && billsByTime(project.model))
         totals.hasUnknownUnpaid = true;
       return totals;
     },
@@ -637,6 +639,7 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                         clients.find((c) => c.id === d.customerId)?.name ||
                         'Unknown project client';
                       const progress = board.progress?.[d.id];
+                      const installments = board.installmentProgress?.[d.id];
                       const minutes = hours?.[d.id]?.totalMinutes ?? null;
                       const unpaid = hours?.[d.id]?.unpaidMinutes ?? null;
                       return (
@@ -664,7 +667,9 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                           >
                             <strong>{d.title}</strong>
                             <span className="crm-card-client">{name}</span>
-                            {(!!progress?.total || minutes !== null) && (
+                            {(!!progress?.total ||
+                              minutes !== null ||
+                              !!installments?.totalCents) && (
                               <span className="crm-card-metrics">
                                 {!!progress?.total && (
                                   <span
@@ -676,22 +681,36 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                                     {progress.done}/{progress.total}
                                   </span>
                                 )}
-                                {minutes !== null &&
-                                  (unpaid !== null || acceptsPayments(d.model)) && (
-                                    <span
-                                      className="crm-hours-unpaid"
-                                      data-outstanding={unpaid !== null && unpaid > 0}
-                                      title={
-                                        unpaid === null
-                                          ? 'Coverage is unknown for older payments'
-                                          : 'Logged time outstanding after recorded payments'
-                                      }
-                                    >
-                                      {unpaid === null
-                                        ? 'Unpaid time unknown'
-                                        : formatDuration(unpaid) + ' unpaid'}
+                                {minutes !== null && billsByTime(d.model) && (
+                                  <span
+                                    className="crm-hours-unpaid"
+                                    data-outstanding={unpaid !== null && unpaid > 0}
+                                    title={
+                                      unpaid === null
+                                        ? 'Coverage is unknown for older payments'
+                                        : 'Logged time outstanding after recorded payments'
+                                    }
+                                  >
+                                    {unpaid === null
+                                      ? 'Unpaid time unknown'
+                                      : formatDuration(unpaid) + ' unpaid'}
+                                  </span>
+                                )}
+                                {!!installments?.totalCents && (
+                                  <span
+                                    className="crm-installment-progress"
+                                    title={
+                                      money(installments.remainingCents, true) + ' remaining'
+                                    }
+                                  >
+                                    <Wallet size={14} aria-hidden="true" />
+                                    <span className="sr-only">
+                                      Paid versus scheduled installments{' '}
                                     </span>
-                                  )}
+                                    {money(installments.paidCents, true)} /{' '}
+                                    {money(installments.totalCents, true)}
+                                  </span>
+                                )}
                                 {minutes !== null && (
                                   <span
                                     className="crm-hours-total"
@@ -1135,7 +1154,9 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                       <Field label="Payment reference">
                         <input name="reference" />
                       </Field>
-                      <p>Saving marks all time already logged on this project as paid.</p>
+                      {billsByTime(selected.model) && (
+                        <p>Saving marks all time already logged on this project as paid.</p>
+                      )}
                       <button className="crm-secondary" disabled={busy}>
                         Save payment
                       </button>

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { command } from '@/lib/crm/model';
+import { command, installmentTotals } from '@/lib/crm/model';
 import { HoursUnavailable } from '@/lib/crm/hours';
 import { redisPipeline, projectTaskKey } from '@/lib/crm/redis';
 import { taskProgress } from '@/lib/crm/task';
@@ -26,9 +26,23 @@ async function boardResponse(cmd?: Exclude<z.infer<typeof command>, { action: 'w
     } catch {
       console.warn('[crm] Task counts unavailable');
     }
-    return NextResponse.json(board, {
-      headers: { 'Cache-Control': 'private, no-store' },
-    });
+    const installmentProgress = Object.fromEntries(
+      board.engagements
+        .filter((project) => project.model === 'Fixed installments')
+        .map(({ id }) => [
+          id,
+          installmentTotals(
+            board.charges.filter((charge) => charge.engagementId === id),
+            board.payments.filter((payment) => payment.engagementId === id),
+          ),
+        ]),
+    );
+    return NextResponse.json(
+      { ...board, installmentProgress },
+      {
+        headers: { 'Cache-Control': 'private, no-store' },
+      },
+    );
   } catch (error) {
     if (error instanceof BoardConflict)
       return NextResponse.json({ error: 'The board changed.' }, { status: 409 });
