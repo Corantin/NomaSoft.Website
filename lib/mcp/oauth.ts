@@ -18,8 +18,21 @@ export const issuerForRequest = (req: Request) =>
   (!req.headers.has('host') && new URL(req.url).origin === legacyOrigin)
     ? legacyOrigin
     : issuer;
-export const callback = 'https://chatgpt.com/connector_platform_oauth_redirect';
-export const clientId = 'https://chatgpt.com/oauth/client.json';
+export const chatgptClient = {
+  id: 'https://chatgpt.com/oauth/client.json',
+  callback: 'https://chatgpt.com/connector_platform_oauth_redirect',
+  name: 'ChatGPT',
+};
+const oauthClients = [
+  chatgptClient,
+  {
+    id: 'https://claude.ai/oauth/mcp-oauth-client-metadata',
+    callback: 'https://claude.ai/api/mcp/auth_callback',
+    name: 'Claude',
+  },
+];
+export const getOAuthClient = (id: unknown) =>
+  oauthClients.find((client) => client.id === id);
 export const digest = (s: string) => createHash('sha256').update(s).digest('base64url');
 const key = (kind: string, value: string) =>
   'nomasoft:mcp:' +
@@ -46,14 +59,16 @@ export async function authorized(req: Request) {
     !!g && members.has(g.email) && supportedResource(g.resource) && g.scope === scope
   );
 }
-export function validAuthorization(q: URLSearchParams) {
-  return (
-    q.get('client_id') === clientId &&
-    q.get('redirect_uri') === callback &&
+export function getAuthorizationClient(q: URLSearchParams) {
+  const client = getOAuthClient(q.get('client_id'));
+  if (
+    client &&
+    q.get('redirect_uri') === client.callback &&
     q.get('response_type') === 'code' &&
     q.get('code_challenge_method') === 'S256' &&
     /^[\w-]{43}$/.test(q.get('code_challenge') || '') &&
     (!q.has('resource') || supportedResource(q.get('resource'))) &&
     (!q.has('scope') || q.get('scope') === scope)
-  );
+  )
+    return client;
 }

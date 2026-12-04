@@ -54,6 +54,10 @@ test('OAuth discovery names the issuer and resource of the requested host', asyn
 });
 
 test('OAuth approval reports the issuer matching the requested MCP resource', async () => {
+  const client = {
+    id: 'https://claude.ai/oauth/mcp-oauth-client-metadata',
+    callback: 'https://claude.ai/api/mcp/auth_callback',
+  };
   const approve = load('app/api/crm/oauth/approve/route.ts', {
     'next-auth': {
       getServerSession: async () => ({ user: { email: 'member@example.com' } }),
@@ -62,8 +66,7 @@ test('OAuth approval reports the issuer matching the requested MCP resource', as
     '@/lib/mcp/oauth': {
       resource: resourceFor(apex),
       scope: 'crm',
-      callback: 'https://chatgpt.com/connector_platform_oauth_redirect',
-      validAuthorization: () => true,
+      getAuthorizationClient: () => client,
       supportedOrigin: (origin) => origin === apex || origin === www,
       issuerForResource: (resource, fallback) =>
         resource === resourceFor(www)
@@ -72,7 +75,11 @@ test('OAuth approval reports the issuer matching the requested MCP resource', as
             ? apex
             : fallback,
       issuerForRequest,
-      grant: async () => 'test-code',
+      grant: async (kind, value) => {
+        assert.equal(kind, 'code');
+        assert.equal(value.clientId, client.id);
+        return 'test-code';
+      },
     },
   }).POST;
   for (const origin of [apex, www]) {
@@ -89,6 +96,7 @@ test('OAuth approval reports the issuer matching the requested MCP resource', as
       );
       assert.equal(response.status, 303);
       const callback = new URL(response.headers.get('location'));
+      assert.equal(callback.origin + callback.pathname, client.callback);
       assert.equal(callback.searchParams.get('iss'), origin);
       assert.equal(callback.searchParams.get('code'), 'test-code');
     }

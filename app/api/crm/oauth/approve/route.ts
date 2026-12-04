@@ -4,8 +4,7 @@ import {
   resource,
   scope,
   grant,
-  callback,
-  validAuthorization,
+  getAuthorizationClient,
   supportedOrigin,
   issuerForResource,
   issuerForRequest,
@@ -17,8 +16,9 @@ export async function POST(req: Request) {
   if (!email) return new Response(null, { status: 401 });
   const form = await req.formData(),
     q = new URLSearchParams(String(form.get('request')));
-  if (!validAuthorization(q)) return new Response(null, { status: 400 });
-  const url = new URL(callback);
+  const client = getAuthorizationClient(q);
+  if (!client) return new Response(null, { status: 400 });
+  const url = new URL(client.callback);
   url.searchParams.set(
     'iss',
     issuerForResource(q.get('resource'), issuerForRequest(req)),
@@ -31,6 +31,7 @@ export async function POST(req: Request) {
         'code',
         {
           email,
+          clientId: client.id,
           resource: q.get('resource') || resource,
           scope,
           challenge: q.get('code_challenge'),

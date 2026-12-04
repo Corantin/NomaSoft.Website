@@ -1,6 +1,6 @@
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/crm/next-auth';
-import { validAuthorization } from '@/lib/mcp/oauth';
+import { getAuthorizationClient } from '@/lib/mcp/oauth';
 import { LoginForm } from '../login/form';
 import '../workspace.css';
 export const dynamic = 'force-dynamic';
@@ -12,16 +12,17 @@ export default async function Connect({
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(searchParams))
     if (typeof v === 'string') q.set(k, v);
-  if (!validAuthorization(q)) return <main>Invalid CRM connection request.</main>;
+  const client = getAuthorizationClient(q);
+  if (!client) return <main>Invalid CRM connection request.</main>;
   const session = await getServerSession(authOptions);
   return (
     <main className="crm crm-login">
       <section>
-        <h1>Connect ChatGPT to NomaSoft CRM</h1>
+        <h1>Connect {client.name} to NomaSoft CRM</h1>
         {session?.user?.email ? (
           <form method="post" action="/api/crm/oauth/approve">
             <p>
-              Allow ChatGPT to read and update CRM records as {session.user.email},
+              Allow {client.name} to read and update CRM records as {session.user.email},
               including payments, time entries and attachments?
             </p>
             <input type="hidden" name="request" value={q.toString()} />

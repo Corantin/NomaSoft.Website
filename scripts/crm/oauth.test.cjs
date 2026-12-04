@@ -11,6 +11,10 @@ const compiled = ts.transpileModule(source, {
 }).outputText;
 const apexResource = 'https://crm.example/api/mcp';
 const legacyResource = 'https://www.crm.example/api/mcp';
+const claude = {
+  id: 'https://claude.ai/oauth/mcp-oauth-client-metadata',
+  callback: 'https://claude.ai/api/mcp/auth_callback',
+};
 
 test('OAuth authorization accepts only the two NomaSoft MCP resource URLs', () => {
   const oauthSource = fs.readFileSync(__dirname + '/../../lib/mcp/oauth.ts', 'utf8');
@@ -31,20 +35,24 @@ test('OAuth authorization accepts only the two NomaSoft MCP resource URLs', () =
     URL,
   });
   const query = new URLSearchParams({
-    client_id: exports.clientId,
-    redirect_uri: exports.callback,
+    client_id: exports.chatgptClient.id,
+    redirect_uri: exports.chatgptClient.callback,
     response_type: 'code',
     code_challenge_method: 'S256',
     code_challenge: 'v'.repeat(43),
     scope: 'crm',
   });
-  assert.equal(exports.validAuthorization(query), true);
+  assert.equal(exports.getAuthorizationClient(query).name, 'ChatGPT');
   query.set('resource', exports.resource);
-  assert.equal(exports.validAuthorization(query), true);
+  assert.equal(exports.getAuthorizationClient(query).name, 'ChatGPT');
   query.set('resource', exports.legacyResource);
-  assert.equal(exports.validAuthorization(query), true);
+  assert.equal(exports.getAuthorizationClient(query).name, 'ChatGPT');
+  query.set('client_id', claude.id);
+  assert.equal(exports.getAuthorizationClient(query), undefined);
+  query.set('redirect_uri', claude.callback);
+  assert.equal(exports.getAuthorizationClient(query).name, 'Claude');
   query.set('resource', 'https://other.example/api/mcp');
-  assert.equal(exports.validAuthorization(query), false);
+  assert.equal(exports.getAuthorizationClient(query), undefined);
   assert.equal(exports.supportedOrigin(exports.issuer), true);
   assert.equal(exports.supportedOrigin(exports.legacyOrigin), true);
   assert.equal(exports.supportedOrigin('https://other.example'), false);
@@ -84,13 +92,14 @@ test('OAuth refresh rotates tokens and renews the 30-day inactivity window', asy
     return item.value;
   };
   const exports = {};
+  const chatgptClient = { id: 'client', callback: 'https://client.example/callback' };
   vm.runInNewContext(compiled, {
     exports,
     require(name) {
       if (name === '@/lib/mcp/oauth')
         return {
-          clientId: 'client',
-          callback: 'https://client.example/callback',
+          chatgptClient,
+          getOAuthClient: (id) => [chatgptClient, claude].find((client) => client.id === id),
           resource: apexResource,
           supportedResource: (value) =>
             value === apexResource || value === legacyResource,
@@ -238,4 +247,33 @@ test('OAuth refresh rotates tokens and renews the 30-day inactivity window', asy
   assert.equal(migrated.response.status, 200);
   assert.equal(values.get(migrated.body.access_token).value.resource, legacyResource);
   assert.equal(values.get(migrated.body.refresh_token).value.resource, legacyResource);
+
+  const claudeCode = await grant(
+    'code',
+    { email: 'member@example.com', clientId: claude.id, challenge: 'challenge' },
+    180,
+  );
+  const claudeExchange = {
+    grant_type: 'authorization_code',
+    code: claudeCode,
+    code_verifier: 'v'.repeat(43),
+  };
+  assert.equal(
+    (await post({ ...claudeExchange, redirect_uri: chatgptClient.callback })).response.status,
+    400,
+  );
+  const claudeConnection = await post({
+    ...claudeExchange,
+    client_id: claude.id,
+    redirect_uri: claude.callback,
+  });
+  assert.equal(claudeConnection.response.status, 200);
+  const claudeRefresh = {
+    grant_type: 'refresh_token',
+    refresh_token: claudeConnection.body.refresh_token,
+  };
+  assert.equal((await post(claudeRefresh)).response.status, 400);
+  const claudeRenewal = await post({ ...claudeRefresh, client_id: claude.id });
+  assert.equal(claudeRenewal.response.status, 200);
+  assert.equal(values.get(claudeRenewal.body.refresh_token).value.clientId, claude.id);
 });
