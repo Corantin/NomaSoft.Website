@@ -39,7 +39,7 @@ function fixture() {
   const billing = load('lib/crm/billing-store.ts', {
     'server-only': {},
     './billing-model': model,
-    './identity': identity,
+    './identity': { ...identity, authSecret: () => 'billing-test-secret' },
     './model': { coveredMinutesByEntry: () => new Map() },
     './board-store': {
       crmRecords: async () => ({
@@ -168,14 +168,8 @@ test('invoice print uses its saved language and older invoices remain French', a
       }),
       { status: 409 },
     );
-    const { default: Page } = load('app/crm/billing/invoices/[id]/page.tsx', {
-      '@/lib/crm/billing-session': { billingSession: async () => admin },
-      '@/lib/crm/billing-store': billing,
-      '@/lib/crm/billing-model': model,
-      './copy': load('app/crm/billing/invoices/[id]/copy.ts'),
-      './print': { default: ({ label }) => createElement('button', null, label) },
-    });
-    const markup = renderToStaticMarkup(await Page({ params: { id: invoice.id } }));
+    const { default: Document } = invoiceDocument(model);
+    const markup = renderToStaticMarkup(createElement(Document, { invoice: replay }));
     if (language === 'en') {
       assert.match(markup, /lang="en-CA"/);
       assert.match(markup, /<h1>Invoice<\/h1>/);
@@ -190,12 +184,172 @@ test('invoice print uses its saved language and older invoices remain French', a
   }
 });
 
+function invoiceDocument(model) {
+  return load('app/crm/billing/invoices/[id]/document.tsx', {
+    '@/lib/crm/billing-model': model,
+    './copy': load('app/crm/billing/invoices/[id]/copy.ts'),
+    './print': { default: ({ label }) => createElement('button', null, label) },
+  });
+}
+
+test('customer invoice links require a valid signature, show the selected balance, and can be revoked', async () => {
+  const { billing, model, update, issue } = fixture();
+  const { revision } = await billing.saveIssuerSettings(admin, update);
+  const invoice = await billing.issueInvoice(admin, {
+    ...issue,
+    issuerRevision: revision,
+    language: 'en',
+  });
+  const payment = {
+    invoiceId: invoice.id,
+    revision: '',
+    enabled: true,
+    balanceCents: 150000,
+    interacUrl: 'https://etransfer.interac.ca/payment-request/test',
+  };
+  assert.equal((await billing.getInvoiceDelivery(admin, invoice.id)).customerUrl, null);
+  await assert.rejects(billing.saveInvoiceDelivery(nonAdmin, payment), { status: 403 });
+  await assert.rejects(
+    billing.saveInvoiceDelivery(admin, { ...payment, balanceCents: 500000 }),
+    { status: 400 },
+  );
+  assert.equal(
+    model.interacPaymentUrl.safeParse('https://etransfer.interac.ca.example.com/request')
+      .success,
+    false,
+  );
+  assert.equal(
+    model.interacPaymentUrl.safeParse(
+      'https://etransfer.interac.ca@other.example/request',
+    ).success,
+    false,
+  );
+  assert.equal(model.interacPaymentUrl.safeParse('not a url').success, false);
+  const saved = await billing.saveInvoiceDelivery(admin, payment);
+  const token = new URL(saved.customerUrl).pathname.split('/').at(-1);
+  assert.equal(
+    await billing.readPublicInvoice(
+      token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A'),
+    ),
+    null,
+  );
+  const { default: CustomerPage } = load('app/pay/[token]/page.tsx', {
+    '@/lib/crm/billing-store': billing,
+    '@/app/crm/brand': { CrmBrand: () => null },
+    '@/app/crm/billing/invoices/[id]/document': invoiceDocument(model),
+    '@/app/crm/billing/invoices/[id]/copy': load('app/crm/billing/invoices/[id]/copy.ts'),
+    '@/app/crm/workspace.css': {},
+    '@/app/crm/billing/billing.css': {},
+  });
+  const markup = renderToStaticMarkup(await CustomerPage({ params: { token } }));
+  assert.match(markup, /Balance due/);
+  assert.match(markup, /1,500.00/);
+  assert.match(markup, /Pay with Interac/);
+  assert.match(markup, /etransfer.interac.ca\/payment-request\/test/);
+  assert.equal(markup.includes('Customer link and email'), false);
+  await assert.rejects(
+    billing.saveInvoiceDelivery(admin, {
+      ...payment,
+      revision: saved.revision,
+      balanceCents: 50000,
+    }),
+    { status: 400 },
+  );
+  const cleared = await billing.saveInvoiceDelivery(admin, {
+    ...payment,
+    revision: saved.revision,
+    balanceCents: 50000,
+    interacUrl: '',
+  });
+  assert.equal(cleared.customerUrl, saved.customerUrl);
+  const manual = renderToStaticMarkup(await CustomerPage({ params: { token } }));
+  assert.match(manual, /View payment instructions/);
+  assert.doesNotMatch(manual, /Pay with Interac/);
+  await billing.saveInvoiceDelivery(admin, {
+    ...payment,
+    revision: cleared.revision,
+    balanceCents: 0,
+    enabled: false,
+    interacUrl: '',
+  });
+  assert.equal(await billing.readPublicInvoice(token), null);
+});
+
+test('invoice email uses the saved balance, escapes issuer text, and sends through a stubbed provider', async (t) => {
+  const { billing, model, update, issue } = fixture();
+  const { revision } = await billing.saveIssuerSettings(admin, {
+    ...update,
+    profile: { ...update.profile, legalName: 'Business <tag>' },
+  });
+  const invoice = await billing.issueInvoice(admin, {
+    ...issue,
+    issuerRevision: revision,
+    language: 'en',
+  });
+  const saved = await billing.saveInvoiceDelivery(admin, {
+    invoiceId: invoice.id,
+    revision: '',
+    enabled: true,
+    balanceCents: 150000,
+    interacUrl: '',
+  });
+  const request = {
+    invoiceId: invoice.id,
+    revision: saved.revision,
+    recipient: 'client@example.com',
+    requestId,
+  };
+  const priorKey = process.env.RESEND_API_KEY;
+  process.env.RESEND_API_KEY = 'test-only';
+  t.after(() => {
+    if (priorKey === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = priorKey;
+  });
+  const called = [];
+  const priorFetch = global.fetch;
+  global.fetch = async (url, options) => {
+    called.push([url, options]);
+    return Response.json({ id: 'test-receipt' });
+  };
+  t.after(() => {
+    global.fetch = priorFetch;
+  });
+  const { sendInvoiceEmail } = load('lib/crm/invoice-email.ts', {
+    'server-only': {},
+    './billing-model': model,
+    './billing-store': billing,
+  });
+  await assert.rejects(sendInvoiceEmail(nonAdmin, request), { status: 403 });
+  await assert.rejects(sendInvoiceEmail(admin, { ...request, revision }), {
+    status: 409,
+  });
+  assert.equal(called.length, 0);
+  assert.deepEqual(await sendInvoiceEmail(admin, request), {
+    id: 'test-receipt',
+    recipient: request.recipient,
+  });
+  assert.equal(called.length, 1);
+  const [url, options] = called[0];
+  assert.equal(url, 'https://api.resend.com/emails');
+  assert.equal(
+    options.headers['Idempotency-Key'],
+    'invoice/' + invoice.id + '/' + requestId,
+  );
+  const email = JSON.parse(options.body);
+  assert.match(email.html, /Business &lt;tag&gt;/);
+  assert.match(email.html, /View and pay invoice/);
+  assert.ok(email.html.includes(saved.customerUrl));
+  assert.match(email.text, /1,500.00/);
+  assert.deepEqual(email.to, [request.recipient]);
+});
+
 test('MCP billing discovery and calls use the authenticated actor', async () => {
   const { billing, model, identity } = fixture();
   const tools = load('lib/mcp/tools.ts', {
     '@/lib/mcp/oauth': { issuer: 'https://nomasoft.dev' },
     '@/lib/crm/billing-model': model,
     '@/lib/crm/billing-store': billing,
+    '@/lib/crm/invoice-email': {},
     '@/lib/crm/identity': identity,
     '@/lib/crm/model': load('lib/crm/model.ts'),
     '@/lib/crm/task': load('lib/crm/task.ts'),

@@ -128,6 +128,7 @@ export type Invoice = {
   gstCents: number;
   qstCents: number;
   totalCents: number;
+  delivery?: InvoiceDelivery;
   input: Omit<IssueInvoiceInput, 'language'> & { language?: InvoiceLanguage };
 };
 
@@ -146,3 +147,42 @@ export function invoiceAmounts(
     totalCents: subtotalCents + gstCents + qstCents,
   };
 }
+
+export const interacPaymentUrl = z
+  .url()
+  .max(2048)
+  .refine((value) => {
+    if (!URL.canParse(value)) return false;
+    const url = new URL(value);
+    const host = url.hostname;
+    return (
+      url.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      (host === 'etransfer.interac.ca' || host.endsWith('.vopay.com')) &&
+      (url.pathname !== '/' || Boolean(url.search))
+    );
+  }, 'Use an HTTPS payment-request link from Interac or VoPay.');
+
+export const invoiceDeliveryInput = z.object({
+  invoiceId: z.uuid(),
+  revision: z.union([z.literal(''), z.uuid()]),
+  balanceCents: z.number().int().nonnegative(),
+  interacUrl: z.union([z.literal(''), interacPaymentUrl]),
+  enabled: z.boolean(),
+});
+
+export const invoiceEmailInput = z.object({
+  invoiceId: z.uuid(),
+  revision: z.uuid(),
+  recipient: z.email().max(254),
+  requestId: z.uuid(),
+});
+
+export type InvoiceDelivery = {
+  revision: string;
+  publicKey: string | null;
+  balanceCents: number;
+  interacUrl: string;
+};

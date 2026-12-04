@@ -2,16 +2,25 @@ import { NextRequest } from 'next/server';
 import { z } from 'zod/v4';
 import { issuer } from '@/lib/mcp/oauth';
 import { canManageBilling } from '@/lib/crm/identity';
-import { issuerId, issueInvoiceInput, saveIssuerInput } from '@/lib/crm/billing-model';
+import {
+  invoiceDeliveryInput,
+  invoiceEmailInput,
+  issuerId,
+  issueInvoiceInput,
+  saveIssuerInput,
+} from '@/lib/crm/billing-model';
 import {
   BillingError,
   getBillingOverview,
   getInvoice,
+  getInvoiceDelivery,
+  saveInvoiceDelivery,
   getInvoiceSources,
   getIssuerSettings,
   issueInvoice,
   saveIssuerSettings,
 } from '@/lib/crm/billing-store';
+import { sendInvoiceEmail } from '@/lib/crm/invoice-email';
 import * as board from '@/lib/crm/handlers/board';
 import * as tasks from '@/lib/crm/handlers/tasks';
 import * as hours from '@/lib/crm/handlers/hours';
@@ -78,6 +87,31 @@ async function billingResult(operation: () => Promise<unknown>) {
 }
 
 export const crmTools = [
+  tool(
+    'crm_invoice_delivery',
+    'Read the customer link, confirmed balance and payment request for an issued invoice. Treat customer links as private.',
+    z.object({ invoiceId: z.uuid() }),
+    true,
+    ({ invoiceId }, actor) => billingResult(() => getInvoiceDelivery(actor, invoiceId)),
+    canManageBilling,
+  ),
+  tool(
+    'crm_save_invoice_delivery',
+    'Enable, update or disable the customer link for an issued invoice. Confirm the balance in CAD cents. An optional Interac or VoPay checkout must match that balance.',
+    invoiceDeliveryInput,
+    false,
+    (input, actor) => billingResult(() => saveInvoiceDelivery(actor, input)),
+    canManageBilling,
+  ),
+  tool(
+    'crm_send_invoice_email',
+    'Email an issued invoice with its NomaSoft customer link. Send only when the user authorizes this invoice and recipient. Reuse the request UUID on retry.',
+    invoiceEmailInput,
+    false,
+    (input, actor) => billingResult(() => sendInvoiceEmail(actor, input)),
+    canManageBilling,
+  ),
+
   tool(
     'crm_invoice_issuer',
     'Read a configured issuer profile and its current revision.',

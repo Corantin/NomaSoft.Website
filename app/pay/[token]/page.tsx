@@ -1,0 +1,62 @@
+import { notFound } from 'next/navigation';
+import { invoiceInteracUrl, readPublicInvoice } from '@/lib/crm/billing-store';
+import { CrmBrand } from '@/app/crm/brand';
+import InvoiceDocument from '@/app/crm/billing/invoices/[id]/document';
+import { invoiceCopy } from '@/app/crm/billing/invoices/[id]/copy';
+import '@/app/crm/workspace.css';
+import '@/app/crm/billing/billing.css';
+
+export const dynamic = 'force-dynamic';
+export const metadata = {
+  title: 'Invoice · Facture',
+  robots: { index: false, follow: false, nocache: true },
+};
+
+export default async function CustomerInvoicePage({
+  params,
+}: {
+  params: { token: string };
+}) {
+  const invoice = await readPublicInvoice(params.token);
+  if (!invoice?.delivery) notFound();
+  const language = invoice.input.language ?? 'fr';
+  const french = language === 'fr';
+  const locale = invoiceCopy[language].locale;
+  const balanceCents = invoice.delivery.balanceCents;
+  const amount = new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency: invoice.profile.currency,
+  }).format(balanceCents / 100);
+  const checkout = invoiceInteracUrl(invoice);
+  return (
+    <main className="crm crm-billing" lang={locale}>
+      <header className="crm-topbar">
+        <CrmBrand />
+      </header>
+      <div className="crm-billing-main">
+        <section
+          className="crm-customer-payment"
+          aria-label={french ? 'Paiement de la facture' : 'Invoice payment'}
+        >
+          <div>
+            <p>{french ? 'Solde à payer' : 'Balance due'}</p>
+            <strong>
+              {amount} {invoice.profile.currency}
+            </strong>
+          </div>
+          {balanceCents > 0 &&
+            (checkout ? (
+              <a className="crm-primary" href={checkout} rel="noreferrer">
+                {french ? 'Payer par Interac' : 'Pay with Interac'}
+              </a>
+            ) : (
+              <a className="crm-secondary" href="#interac-instructions">
+                {french ? 'Voir les modalités de paiement' : 'View payment instructions'}
+              </a>
+            ))}
+        </section>
+        <InvoiceDocument invoice={invoice} />
+      </div>
+    </main>
+  );
+}

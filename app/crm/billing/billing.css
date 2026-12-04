@@ -162,3 +162,42 @@
     display: table-header-group;
   }
 }
+
+.crm-billing-delivery {
+  margin-bottom: 24px;
+}
+.crm-billing-delivery h2 {
+  font-size: 20px;
+  font-weight: 650;
+}
+.crm-billing-delivery fieldset p {
+  margin-bottom: 8px;
+  color: var(--muted);
+}
+.crm-customer-payment {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 16px 20px;
+  border: 1px solid #514876;
+  border-radius: 12px;
+  background: #242033;
+}
+.crm-customer-payment strong {
+  font-size: 24px;
+}
+@media print {
+  .crm-billing-delivery {
+    display: none;
+  }
+  .crm-customer-payment {
+    color: #18181b;
+    background: #fff;
+  }
+  .crm-customer-payment a {
+    display: none;
+  }
+}

@@ -1,13 +1,16 @@
 import 'server-only';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { redisCommand } from './redis';
-import { canManageBilling } from './identity';
+import { authSecret, canManageBilling } from './identity';
 import { crmRecords } from './board-store';
 import { readTrackedHours } from './hours';
 import { coveredMinutesByEntry } from './model';
 import {
   defaultIssuer,
   issueInvoiceInput,
+  interacPaymentUrl,
+  invoiceDeliveryInput,
+  type InvoiceDelivery,
   invoicePaymentInstructions,
   type InvoiceLanguage,
   invoiceAmounts,
@@ -306,4 +309,96 @@ export async function issueInvoice(actor: unknown, payload: unknown) {
       return invoice;
   }
   throw new BillingError('Billing records changed. Try issuing again.', 409);
+}
+
+function publicInvoiceSignature(invoiceId: string, publicKey: string) {
+  return createHmac('sha256', authSecret())
+    .update('nomasoft:invoice-link:v1:' + invoiceId + ':' + publicKey)
+    .digest('base64url');
+}
+
+export function publicInvoiceUrl(invoice: Invoice) {
+  const publicKey = invoice.delivery?.publicKey;
+  if (!publicKey) return null;
+  const signature = publicInvoiceSignature(invoice.id, publicKey);
+  return 'https://nomasoft.dev/pay/' + invoice.id + '.' + publicKey + '.' + signature;
+}
+
+export async function readPublicInvoice(token: string) {
+  const match = /^([\da-f-]{36})\.([\da-f-]{36})\.([\w-]{43})$/.exec(token);
+  if (!match) return null;
+  const [, id, publicKey, signature] = match;
+  const expected = publicInvoiceSignature(id, publicKey);
+  if (!timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return null;
+  const { records } = await readBilling();
+  const invoice = records.invoices.find((item) => item.id === id);
+  if (!invoice?.delivery || invoice.delivery.publicKey !== publicKey) return null;
+  return invoice;
+}
+
+export function invoiceDeliveryView(invoice: Invoice) {
+  return {
+    revision: invoice.delivery?.revision ?? '',
+    customerUrl: publicInvoiceUrl(invoice),
+    balanceCents: invoice.delivery?.balanceCents ?? null,
+    interacUrl: invoice.delivery?.interacUrl ?? '',
+  };
+}
+
+export async function getInvoiceDelivery(actor: unknown, invoiceId: string) {
+  const invoice = await getInvoice(actor, invoiceId);
+  if (!invoice) throw new BillingError('Invoice not found.', 404);
+  return invoiceDeliveryView(invoice);
+}
+
+export async function saveInvoiceDelivery(actor: unknown, input: unknown) {
+  requireBilling(actor);
+  const data = invoiceDeliveryInput.parse(input);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const { records, raw } = await readBilling();
+    const invoice = records.invoices.find((item) => item.id === data.invoiceId);
+    if (!invoice) throw new BillingError('Invoice not found.', 404);
+    const prior = invoice.delivery;
+    const same =
+      prior &&
+      Boolean(prior.publicKey) === data.enabled &&
+      prior.balanceCents === data.balanceCents &&
+      prior.interacUrl === data.interacUrl;
+    if (same) return invoiceDeliveryView(invoice);
+    if ((prior?.revision ?? '') !== data.revision)
+      throw new BillingError(
+        'Payment settings changed. Reload the invoice before saving.',
+        409,
+      );
+    if (data.balanceCents > invoice.totalCents)
+      throw new BillingError('The balance cannot exceed the invoice total.');
+    if (data.interacUrl && data.balanceCents === 0)
+      throw new BillingError('Clear the payment request link when the balance is zero.');
+    if (
+      prior?.interacUrl &&
+      data.interacUrl === prior.interacUrl &&
+      data.balanceCents !== prior.balanceCents
+    )
+      throw new BillingError(
+        'Provide a new payment request link for the updated balance, or clear the previous one.',
+      );
+    const delivery: InvoiceDelivery = {
+      revision: randomUUID(),
+      publicKey: data.enabled ? (prior?.publicKey ?? randomUUID()) : null,
+      balanceCents: data.balanceCents,
+      interacUrl: data.interacUrl,
+    };
+    invoice.delivery = delivery;
+    if (await redisCommand(['EVAL', saveIfCurrent, 1, key, raw, JSON.stringify(records)]))
+      return invoiceDeliveryView(invoice);
+  }
+  throw new BillingError('Payment settings changed. Try again.', 409);
+}
+
+export function invoiceInteracUrl(invoice: Invoice) {
+  const delivery = invoice.delivery;
+  if (!delivery?.balanceCents || !delivery.interacUrl) return null;
+  return interacPaymentUrl.safeParse(delivery.interacUrl).success
+    ? delivery.interacUrl
+    : null;
 }

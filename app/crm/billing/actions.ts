@@ -9,7 +9,9 @@ import {
   getIssuerSettings,
   issueInvoice,
   saveIssuerSettings,
+  saveInvoiceDelivery,
 } from '@/lib/crm/billing-store';
+import { sendInvoiceEmail } from '@/lib/crm/invoice-email';
 
 async function run<T>(operation: (actor: string | null) => Promise<T>) {
   try {
@@ -41,4 +43,12 @@ export async function loadSources(project: string) {
 
 export async function createInvoice(input: unknown) {
   return run((actor) => issueInvoice(actor, input));
+}
+
+export async function saveDelivery(input: unknown) {
+  return run((actor) => saveInvoiceDelivery(actor, input));
+}
+
+export async function emailInvoice(input: unknown) {
+  return run((actor) => sendInvoiceEmail(actor, input));
 }
