@@ -11,10 +11,6 @@ import {
   ArrowDownLeft,
   ArrowRight,
   CalendarDays,
-  CircleCheck,
-  Columns3,
-  FileText,
-  Flower2,
   ListChecks,
   GripVertical,
   Globe,
@@ -23,10 +19,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Snowflake,
-  Sparkles,
-  Sprout,
-  Wrench,
   X,
 } from 'lucide-react';
 import { signOut } from 'next-auth/react';
@@ -57,15 +49,6 @@ const stageDescriptions: Record<Engagement['stage'], string> = {
   Closed:
     'The project has ended, either after delivery or because the opportunity did not proceed.',
 };
-const stageIcons = {
-  'New lead': Sprout,
-  'Meeting to schedule': CalendarDays,
-  Proposal: FileText,
-  Ongoing: Flower2,
-  Maintenance: Wrench,
-  'On ice': Snowflake,
-  Closed: CircleCheck,
-} satisfies Record<Engagement['stage'], typeof Sprout>;
 const partners = ['Corantin', 'Kafan'];
 const sharedTeam = partners.join(' & ');
 const money = (cents: number) =>
@@ -414,25 +397,27 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
       </header>
       <div className="crm-main">
         <div className="crm-title">
-          <Sparkles className="crm-title-sparkles" aria-hidden="true" />
           <div>
             <h1>Project pipeline</h1>
-            <p>
-              {open.length} open project{open.length === 1 ? '' : 's'}{' '}
-              <span aria-hidden="true">·</span> {deals.length} project
-              {deals.length === 1 ? '' : 's'}
-            </p>
+            {board && (
+              <p>
+                {open.length} open project{open.length === 1 ? '' : 's'}
+                {deals.length > open.length && (
+                  <>
+                    {' '}
+                    <span aria-hidden="true">·</span> {deals.length - open.length} closed
+                  </>
+                )}
+              </p>
+            )}
           </div>
           <button className="crm-primary" disabled={!board || busy} onClick={() => add()}>
             <Plus size={17} /> Add project
           </button>
         </div>
         <div className="crm-tools">
-          <strong>
-            <Columns3 size={16} /> Board
-          </strong>
           <label className="crm-search">
-            <Search size={16} />
+            <Search size={16} aria-hidden="true" />
             <input
               aria-label="Search projects"
               placeholder="Search projects…"
@@ -446,7 +431,7 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
               checked={closed}
               onChange={(e) => setClosed(e.target.checked)}
             />{' '}
-            Closed
+            Show closed
           </label>
           <button
             title="Refresh board"
@@ -467,7 +452,6 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
             {stages
               .filter((s) => closed || s !== 'Closed')
               .map((stage, i) => {
-                const StageIcon = stageIcons[stage];
                 const cards = visible
                   .filter((d) => d.stage === stage)
                   .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
@@ -500,9 +484,7 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                     }}
                   >
                     <h2>
-                      <span className="crm-stage-icon">
-                        <StageIcon size={15} aria-hidden="true" />
-                      </span>
+                      <span className="crm-stage-dot" aria-hidden="true" />
                       <span
                         className="crm-stage-help"
                         onMouseEnter={() => setStageTip(stage)}
@@ -536,13 +518,15 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                         )}
                       </span>
                       <small>{cards.length}</small>
-                      <button
-                        aria-label={'Add project in ' + stage}
-                        disabled={busy}
-                        onClick={() => add(stage)}
-                      >
-                        <Plus size={16} />
-                      </button>
+                      {!!cards.length && (
+                        <button
+                          aria-label={'Add project in ' + stage}
+                          disabled={busy}
+                          onClick={() => add(stage)}
+                        >
+                          <Plus size={16} aria-hidden="true" />
+                        </button>
+                      )}
                     </h2>
                     {cards.map((d) => {
                       const name =
@@ -571,11 +555,8 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                               setError('');
                             }}
                           >
-                            <span className="crm-card-client">
-                              <b>{initials(name)}</b>
-                              {name}
-                            </span>
                             <strong>{d.title}</strong>
+                            <span className="crm-card-client">{name}</span>
                             {!!board.progress?.[d.id]?.total && (
                               <span
                                 className="crm-task-progress"
@@ -658,11 +639,12 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                     })}
                     {!cards.length && (
                       <button
+                        aria-label={'Add project in ' + stage}
                         disabled={busy}
                         className="crm-empty"
                         onClick={() => add(stage)}
                       >
-                        <Plus size={14} /> Add project
+                        <Plus size={14} aria-hidden="true" /> Add project
                       </button>
                     )}
                   </section>
