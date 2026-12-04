@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import { CrmBrand } from '@/app/crm/brand';
 import '@/app/crm/workspace.css';
 import '@/app/crm/billing/billing.css';
@@ -20,7 +19,6 @@ export default function InvoiceLinkUnavailable() {
             Demandez un nouveau lien à la personne qui vous a envoyé la facture.
           </p>
           <p>Ask the invoice sender for a new link.</p>
-          <Link href="/">NomaSoft</Link>
         </section>
       </div>
     </main>
