@@ -54,7 +54,7 @@ export default async function CustomerInvoicePage({
               </a>
             ) : (
               <div className="crm-customer-instructions">
-                <h2>{copy.payment}</h2>
+                <h2>{french ? 'Effectuer un paiement' : 'Make a payment'}</h2>
                 <p>{paymentInstructions}</p>
               </div>
             ))}

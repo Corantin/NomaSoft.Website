@@ -315,3 +315,197 @@
   margin-inline-start: 6px;
   color: var(--muted);
 }
+
+.crm-invoice-builder {
+  margin-block: 22px 28px;
+}
+.crm-invoice-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin-bottom: 18px;
+  color: var(--muted);
+}
+.crm-invoice-steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.crm-invoice-steps li span {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  font-size: 12px;
+}
+.crm-invoice-steps [aria-current='step'] {
+  color: var(--accent-strong);
+}
+.crm-invoice-steps [aria-current='step'] span {
+  background: var(--hover);
+  border-color: var(--accent);
+}
+.crm-invoice-draft-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.crm-invoice-card {
+  min-width: 0;
+  padding: 16px;
+  background: var(--lane);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.crm-invoice-card legend {
+  padding-inline: 6px;
+  font-weight: 650;
+}
+.crm-invoice-card .crm-field small {
+  margin-inline-start: 4px;
+  color: var(--muted);
+}
+.crm-invoice-card .crm-field textarea {
+  resize: vertical;
+}
+.crm-invoice-hint {
+  color: var(--muted);
+  font-size: 13px;
+}
+.crm-invoice-card .crm-invoice-hint,
+.crm-invoice-feedback {
+  margin-bottom: 12px;
+}
+.crm-invoice-feedback {
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--hover);
+  overflow-wrap: anywhere;
+}
+.crm-invoice-settings-link {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
+.crm-invoice-extra {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.crm-invoice-extra summary {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+  color: var(--accent-strong);
+  font-size: 13px;
+}
+.crm-invoice-extra:not([open]) summary svg {
+  transform: rotate(-90deg);
+}
+.crm-invoice-extra[open] summary {
+  margin-bottom: 12px;
+}
+.crm-invoice-item-toolbar,
+.crm-invoice-review-item,
+.crm-invoice-review-footer,
+.crm-invoice-draft-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 16px;
+}
+.crm-invoice-item-toolbar {
+  margin-bottom: 8px;
+}
+.crm-invoice-item-list {
+  max-height: 20rem;
+  overflow: auto;
+}
+.crm-invoice-item-list .crm-billing-source {
+  cursor: pointer;
+  padding-inline: 4px;
+}
+.crm-invoice-item-list .crm-billing-source:has(input:checked) {
+  background: var(--hover);
+}
+.crm-invoice-item-list .crm-billing-source small,
+.crm-invoice-review-details small {
+  display: block;
+  color: var(--muted);
+}
+.crm-invoice-tax {
+  margin: 16px 0 0;
+}
+.crm-invoice-draft-footer {
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.crm-invoice-draft-footer .crm-billing-totals,
+.crm-draft-total {
+  margin-inline-start: 0;
+}
+.crm-draft-total strong {
+  margin-inline-start: 6px;
+}
+.crm-invoice-draft-footer .crm-invoice-actions {
+  margin-inline-start: auto;
+}
+.crm-invoice-review h2 {
+  font-size: 20px;
+  font-weight: 650;
+}
+.crm-invoice-review h3 {
+  margin-top: 18px;
+  font-weight: 650;
+}
+.crm-invoice-review-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px;
+  margin-block: 14px;
+}
+.crm-invoice-review-details dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.crm-invoice-review-details dd,
+.crm-invoice-review-item span,
+.crm-invoice-item-list .crm-billing-source span {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.crm-invoice-review-item {
+  padding-block: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.crm-invoice-review-item strong {
+  flex: none;
+}
+.crm-invoice-review .crm-billing-totals {
+  margin-block: 16px;
+}
+.crm-invoice-review-footer,
+.crm-invoice-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.crm-invoice-review-footer {
+  justify-content: space-between;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.crm-invoice-review .crm-invoice-hint {
+  margin: 0;
+}
+.crm-invoice-review .crm-invoice-feedback {
+  margin: 12px 0 0;
+}
+@media (max-width: 740px) {
+  .crm-invoice-draft-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -100,6 +100,57 @@ export function invoicePaymentInstructions(
     : profile.paymentInstructions;
 }
 
+export function invoiceIssueDate() {
+  const parts = new Intl.DateTimeFormat('fr-CA', {
+    timeZone: 'America/Toronto',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  return ['year', 'month', 'day']
+    .map((type) => parts.find((part) => part.type === type)?.value)
+    .join('-');
+}
+
+export function invoiceIssuerProblem(
+  issuer: IssuerId,
+  profile: IssuerProfile,
+  language: InvoiceLanguage,
+  issuedOn: string,
+) {
+  if (
+    !profile.legalName ||
+    !profile.address ||
+    !profile.billingEmail ||
+    !invoicePaymentInstructions(profile, language)
+  )
+    return 'Complete the issuer’s legal details and payment instructions first.';
+  if (
+    issuer === 'nomasoft-inc' &&
+    (!profile.neq || !profile.incorporatedOn || profile.incorporatedOn > issuedOn)
+  )
+    return 'Enter the corporation’s NEQ and effective incorporation date first.';
+  if (
+    [profile.gst, profile.qst].some(
+      (tax) =>
+        tax.status === 'pending' ||
+        (tax.status === 'registered' && tax.effectiveOn > issuedOn),
+    )
+  )
+    return 'Confirm the issuer’s tax registrations effective on the invoice date.';
+}
+
+export function invoiceTaxOptions(profile: IssuerProfile) {
+  const registrations = [profile.gst, profile.qst];
+  return taxTreatments.filter((tax) => {
+    if (tax === 'quebec-standard')
+      return registrations.every(({ status }) => status === 'registered');
+    if (tax === 'no-tax-collected')
+      return registrations.every(({ status }) => status === 'not-registered');
+    return true;
+  });
+}
+
 export const issueInvoiceInput = z.object({
   language: z.enum(invoiceLanguages).default('fr'),
   requestId: z.uuid(),

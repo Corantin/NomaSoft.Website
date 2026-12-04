@@ -320,7 +320,7 @@ test('customer invoice links require a valid signature, show the selected balanc
   assert.match(manual, /id="interac-instructions"/);
   assert.match(
     manual,
-    /class="crm-customer-instructions"><h2>Payment instructions<\/h2><p>Paiement par virement/,
+    /class="crm-customer-instructions"><h2>Make a payment<\/h2><p>Paiement par virement/,
   );
   assert.doesNotMatch(manual, /View payment instructions/);
   assert.doesNotMatch(manual, /Pay with Interac/);

@@ -15,7 +15,9 @@ import {
   interacPaymentUrl,
   invoiceDeliveryInput,
   type InvoiceDelivery,
-  invoicePaymentInstructions,
+  invoiceIssueDate,
+  invoiceIssuerProblem,
+  invoiceTaxOptions,
   type InvoiceLanguage,
   invoiceAmounts,
   saveIssuerInput,
@@ -198,22 +200,10 @@ export async function getInvoice(actor: unknown, id: string) {
   return records.invoices.find((invoice) => invoice.id === id) ?? null;
 }
 
-function issueDate() {
-  const parts = new Intl.DateTimeFormat('fr-CA', {
-    timeZone: 'America/Toronto',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date());
-  return ['year', 'month', 'day']
-    .map((type) => parts.find((part) => part.type === type)?.value)
-    .join('-');
-}
-
 export async function issueInvoice(actor: unknown, payload: unknown) {
   requireBilling(actor);
   const input = issueInvoiceInput.parse(payload);
-  const issuedOn = issueDate();
+  const issuedOn = invoiceIssueDate();
   let available: Awaited<ReturnType<typeof projectSources>> | undefined;
   for (let attempt = 0; attempt < 4; attempt++) {
     const { raw, records } = await readBilling();
@@ -232,40 +222,18 @@ export async function issueInvoice(actor: unknown, payload: unknown) {
         'The issuer profile changed. Reload and review it before issuing.',
         409,
       );
-    if (
-      !profile.legalName ||
-      !profile.address ||
-      !profile.billingEmail ||
-      !invoicePaymentInstructions(profile, input.language)
-    )
+    const issuerProblem = invoiceIssuerProblem(
+      input.issuer,
+      profile,
+      input.language,
+      issuedOn,
+    );
+    if (issuerProblem) throw new BillingError(issuerProblem);
+    if (!invoiceTaxOptions(profile).includes(input.taxTreatment))
       throw new BillingError(
-        'Complete the issuer’s legal details and payment instructions first.',
-      );
-    if (
-      input.issuer === 'nomasoft-inc' &&
-      (!profile.neq || !profile.incorporatedOn || profile.incorporatedOn > issuedOn)
-    )
-      throw new BillingError(
-        'Enter the corporation’s NEQ and effective incorporation date first.',
-      );
-    const registrations = [profile.gst, profile.qst];
-    if (
-      registrations.some(
-        (tax) =>
-          tax.status === 'pending' ||
-          (tax.status === 'registered' && tax.effectiveOn > issuedOn),
-      )
-    )
-      throw new BillingError(
-        'Confirm the issuer’s tax registrations effective on the invoice date.',
-      );
-    const registered = registrations.every((tax) => tax.status === 'registered');
-    const unregistered = registrations.every((tax) => tax.status === 'not-registered');
-    if (input.taxTreatment === 'quebec-standard' && !registered)
-      throw new BillingError('Québec standard tax requires both registrations.');
-    if (input.taxTreatment === 'no-tax-collected' && !unregistered)
-      throw new BillingError(
-        'Use this tax treatment only when neither registration applies.',
+        input.taxTreatment === 'quebec-standard'
+          ? 'Québec standard tax requires both registrations.'
+          : 'Use this tax treatment only when neither registration applies.',
       );
 
     const requested = new Set(input.sources);
