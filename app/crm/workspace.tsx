@@ -11,6 +11,7 @@ import {
   ArrowDownLeft,
   ArrowRight,
   CalendarDays,
+  Clock,
   ListChecks,
   GripVertical,
   Globe,
@@ -30,6 +31,7 @@ import AgreementLedger from './agreement-ledger';
 import {
   models,
   acceptsPayments,
+  formatDuration,
   stages,
   type Board,
   type Client,
@@ -260,6 +262,31 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
     },
     [],
   );
+  const [loggedMinutes, setLoggedMinutes] = useState<Record<string, number> | null>(null);
+  const [hoursRevision, setHoursRevision] = useState(0);
+  const refreshHours = useCallback(
+    () => setHoursRevision((revision) => revision + 1),
+    [],
+  );
+  useEffect(() => {
+    if (!hoursRevision) return;
+    const controller = new AbortController();
+    async function loadTotals() {
+      try {
+        const response = await fetch('/api/crm/hours?summary=1', {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const totals = await response.json();
+        if (!controller.signal.aborted) setLoggedMinutes(totals);
+      } catch {
+        // Keep the last successfully loaded totals if the sheet is unavailable.
+      }
+    }
+    void loadTotals();
+    return () => controller.abort();
+  }, [hoursRevision]);
   const saving = useRef(false);
   const lastSnapshot = useRef<Board | null>(null);
   const request = useCallback(async (body?: unknown) => {
@@ -299,6 +326,7 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
       const board = lastSnapshot.current;
       lastSnapshot.current = data;
       setBoard(data);
+      if (!body || conflict) refreshHours();
       if (conflict && board) {
         setDraft((current) => refreshDraft(current, board, data));
         setMove((current) => refreshDraft(current, board, data));
@@ -313,7 +341,7 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
       saving.current = false;
       setBusy(false);
     }
-  }, []);
+  }, [refreshHours]);
   useEffect(() => {
     void request();
   }, [request]);
@@ -535,6 +563,8 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                       const name =
                         clients.find((c) => c.id === d.customerId)?.name ||
                         'Unknown project client';
+                      const progress = board.progress?.[d.id];
+                      const minutes = loggedMinutes && (loggedMinutes[d.id] ?? 0);
                       return (
                         <article
                           className="crm-card"
@@ -560,25 +590,34 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                           >
                             <strong>{d.title}</strong>
                             <span className="crm-card-client">{name}</span>
-                            {!!board.progress?.[d.id]?.total && (
-                              <span
-                                className="crm-task-progress"
-                                aria-label={
-                                  board.progress[d.id].done +
-                                  ' of ' +
-                                  board.progress[d.id].total +
-                                  ' tasks complete'
-                                }
-                                title="Tasks completed"
-                              >
-                                <ListChecks size={14} aria-hidden="true" />
-                                {board.progress[d.id].done}/{board.progress[d.id].total}
+                            {(!!progress?.total || minutes !== null) && (
+                              <span className="crm-card-metrics">
+                                {!!progress?.total && (
+                                  <span
+                                    className="crm-task-progress"
+                                    aria-label={`${progress.done} of ${progress.total} tasks complete`}
+                                    title="Tasks completed"
+                                  >
+                                    <ListChecks size={14} aria-hidden="true" />
+                                    {progress.done}/{progress.total}
+                                  </span>
+                                )}
+                                {minutes !== null && (
+                                  <span
+                                    className="crm-hours-total"
+                                    title="Total logged time"
+                                  >
+                                    <Clock size={14} aria-hidden="true" />
+                                    <span className="sr-only">Logged time </span>
+                                    {formatDuration(minutes)}
+                                  </span>
+                                )}
                               </span>
                             )}
-                            {board?.progress?.[d.id]?.nextAction && (
+                            {progress?.nextAction && (
                               <span className="crm-next">
                                 <ArrowRight size={13} />
-                                {board?.progress?.[d.id]?.nextAction}
+                                {progress?.nextAction}
                               </span>
                             )}
                             {(d.owner || d.due) && (
@@ -1002,6 +1041,7 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
               logTimeOpen={logTimeProject === selected.id}
               onOpenLogTime={() => setLogTimeUrl(selected.id)}
               onCloseLogTime={() => setLogTimeUrl('')}
+              onHoursSaved={refreshHours}
             />
             {warning}
           </div>

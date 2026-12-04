@@ -3,6 +3,7 @@ import { useState, useRef, useCallback, useEffect, type FormEvent } from 'react'
 import {
   timeMembers,
   timeMember,
+  formatDuration,
   type Board,
   type Engagement,
   type editWork,
@@ -12,8 +13,6 @@ const cad = (value: number) =>
   new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(
     value / 100,
   );
-const formatDuration = (minutes: number) =>
-  `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 const today = () => {
   const date = new Date();
   return [
@@ -31,6 +30,7 @@ export default function AgreementLedger({
   logTimeOpen,
   onOpenLogTime,
   onCloseLogTime,
+  onHoursSaved,
 }: {
   board: Board;
   deal: Engagement;
@@ -40,6 +40,7 @@ export default function AgreementLedger({
   logTimeOpen: boolean;
   onOpenLogTime: () => void;
   onCloseLogTime: () => void;
+  onHoursSaved: () => void;
 }) {
   const [form, setForm] = useState<'' | 'charge' | 'work'>(''),
     [id, setId] = useState('');
@@ -87,6 +88,7 @@ export default function AgreementLedger({
           throw Error(result?.error || 'Could not reach the hours sheet.');
         }
         setWork(await response.json());
+        if (entry) onHoursSaved();
         return true;
       } catch (error) {
         setHoursError(
@@ -97,7 +99,7 @@ export default function AgreementLedger({
         setHoursBusy(false);
       }
     },
-    [deal.id],
+    [deal.id, onHoursSaved],
   );
   useEffect(() => {
     void loadHours();

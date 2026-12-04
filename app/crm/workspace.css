@@ -636,6 +636,12 @@
   text-decoration: line-through;
   color: var(--muted);
 }
+.crm-card-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.crm-hours-total,
 .crm-task-progress {
   display: inline-flex;
   align-items: center;
@@ -646,6 +652,9 @@
   padding: 2px 6px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+.crm-hours-total {
+  color: var(--muted);
 }
 .crm-task-controls {
   display: flex;

@@ -131,6 +131,13 @@ export const crmTools = [
     (a) => tasks.POST(request('/tasks', { order: a.order }), ctx(a.project)),
   ),
   tool(
+    'crm_hours_summary',
+    'Read total logged minutes by project ID across all team members, including projects with zero time.',
+    z.object({}),
+    true,
+    () => hours.GET(request('/hours?summary=1')),
+  ),
+  tool(
     'crm_list_hours',
     'Read project time entries from the hours sheet.',
     project,

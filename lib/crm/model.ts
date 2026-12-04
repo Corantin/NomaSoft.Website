@@ -126,6 +126,12 @@ export const editWork = z.object({
   work,
   previous: storedWork,
 });
+export function formatDuration(minutes: number) {
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  if (!remainder) return `${hours} h`;
+  return hours ? `${hours} h ${remainder} min` : `${remainder} min`;
+}
 export function acceptsPayments(model: Engagement['model']) {
   return model !== 'Undecided' && model !== 'Exchange';
 }

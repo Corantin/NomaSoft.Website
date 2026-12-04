@@ -42,8 +42,32 @@ async function hours(
     );
   }
 }
+async function hoursSummary() {
+  try {
+    const [board, result] = await Promise.all([
+      crmRecords(),
+      hoursService({ action: 'read' }),
+    ]);
+    if (!Array.isArray(result.work)) throw Error();
+    const totals = new Map<string, number>(board.engagements.map(({ id }) => [id, 0]));
+    for (const row of result.work) {
+      const total = totals.get(row?.engagementId);
+      if (total !== undefined && Number.isSafeInteger(row.minutes) && row.minutes > 0)
+        totals.set(row.engagementId, total + row.minutes);
+    }
+    return NextResponse.json(Object.fromEntries(totals), {
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
+  } catch {
+    return NextResponse.json(
+      { error: 'Could not load total logged hours. Try again.' },
+      { status: 502 },
+    );
+  }
+}
 export async function GET(req: NextRequest) {
-  return hours(req.nextUrl.searchParams.get('project'));
+  const params = req.nextUrl.searchParams;
+  return params.get('summary') === '1' ? hoursSummary() : hours(params.get('project'));
 }
 export async function POST(req: NextRequest) {
   if (
