@@ -1,0 +1,44 @@
+'use server';
+
+import { ZodError, z } from 'zod/v4';
+import { billingSession } from '@/lib/crm/billing-session';
+import { issuerId, type IssuerId } from '@/lib/crm/billing-model';
+import {
+  BillingError,
+  getInvoiceSources,
+  getIssuerSettings,
+  issueInvoice,
+  saveIssuerSettings,
+} from '@/lib/crm/billing-store';
+
+async function run<T>(operation: (actor: string | null) => Promise<T>) {
+  try {
+    return { data: await operation(await billingSession()), error: null };
+  } catch (error) {
+    if (error instanceof BillingError) return { data: null, error: error.message };
+    if (error instanceof ZodError) {
+      const path = error.issues[0]?.path.join('.');
+      return {
+        data: null,
+        error: path ? 'Check the value for ' + path + '.' : 'Check the billing fields.',
+      };
+    }
+    return { data: null, error: 'Billing could not be reached. Try again.' };
+  }
+}
+
+export async function loadIssuer(id: IssuerId) {
+  return run((actor) => getIssuerSettings(actor, issuerId.parse(id)));
+}
+
+export async function saveIssuer(input: unknown) {
+  return run((actor) => saveIssuerSettings(actor, input));
+}
+
+export async function loadSources(project: string) {
+  return run((actor) => getInvoiceSources(actor, z.uuid().parse(project)));
+}
+
+export async function createInvoice(input: unknown) {
+  return run((actor) => issueInvoice(actor, input));
+}

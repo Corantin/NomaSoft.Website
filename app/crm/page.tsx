@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import Workspace from './workspace';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/crm/next-auth';
+import { canManageBilling } from '@/lib/crm/identity';
 import { logTimeQuery } from '@/lib/crm/log-time-link';
 import './workspace.css';
 export const metadata = {
@@ -19,5 +20,10 @@ export default async function CrmPage({
     redirect(target + logTimeQuery(searchParams.logTime));
   }
   const session = await getServerSession(authOptions);
-  return <Workspace currentMember={session?.user?.name || ''} />;
+  return (
+    <Workspace
+      currentMember={session?.user?.name || ''}
+      billingAccess={canManageBilling(session?.user?.email)}
+    />
+  );
 }

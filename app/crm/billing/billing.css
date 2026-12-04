@@ -1,0 +1,164 @@
+.crm-billing .crm-topbar {
+  flex-wrap: wrap;
+}
+.crm-billing .crm-topbar nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-inline-start: auto;
+  color: var(--accent);
+}
+.crm-billing-main {
+  width: min(100%, 1060px);
+  margin-inline: auto;
+  padding: 28px var(--edge) 50px;
+}
+.crm-billing-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 18px 0;
+}
+.crm-billing-tabs a {
+  padding: 7px 13px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.crm-billing-tabs a[aria-current] {
+  color: var(--accent-strong);
+  border-color: var(--accent);
+  background: var(--hover);
+}
+.crm-billing-form {
+  display: grid;
+  gap: 16px;
+  margin-block: 24px;
+}
+.crm-billing-form fieldset {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px 8px;
+  background: var(--lane);
+}
+.crm-billing-form legend {
+  padding-inline: 6px;
+  font-weight: 650;
+}
+.crm-billing-form .crm-billing-registration {
+  margin-bottom: 10px;
+}
+.crm-billing-form textarea {
+  resize: vertical;
+}
+.crm-billing-source,
+.crm-billing-history-row {
+  display: grid;
+  align-items: baseline;
+  gap: 8px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.crm-billing-source {
+  grid-template-columns: auto 1fr auto;
+}
+.crm-billing-source input {
+  accent-color: var(--accent);
+}
+.crm-billing-history-row {
+  grid-template-columns: minmax(90px, auto) 1fr auto auto;
+}
+.crm-billing-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.crm-billing-history h2 {
+  margin: 18px 0 8px;
+  font-size: 19px;
+  font-weight: 650;
+}
+.crm-billing-totals,
+.crm-invoice-totals {
+  width: min(100%, 290px);
+  margin-inline-start: auto;
+}
+.crm-billing-totals div,
+.crm-invoice-totals div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+.crm-billing-totals div:last-child,
+.crm-invoice-totals div:last-child {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid currentColor;
+  font-weight: 700;
+}
+.crm-invoice-print {
+  margin-bottom: 16px;
+}
+.crm-invoice-paper {
+  color: #18181b;
+  background: #fff;
+  padding: clamp(18px, 4vw, 42px);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.crm-invoice-paper header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 14px 30px;
+}
+.crm-invoice-paper h1 {
+  font-size: 25px;
+  font-weight: 750;
+}
+.crm-invoice-paper h2 {
+  font-weight: 700;
+}
+.crm-invoice-paper section,
+.crm-invoice-paper table {
+  margin-block: 18px;
+}
+.crm-invoice-paper p {
+  white-space: pre-line;
+}
+.crm-invoice-paper table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.crm-invoice-paper :is(td, th) {
+  text-align: left;
+  padding: 6px;
+  border-bottom: 1px solid #d4d4d8;
+}
+@media (max-width: 650px) {
+  .crm-billing-history-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media print {
+  .crm-billing,
+  .crm-billing-main {
+    background: #fff;
+    min-height: auto;
+    padding: 0;
+  }
+  .crm-billing .crm-topbar,
+  .crm-invoice-print {
+    display: none;
+  }
+  .crm-invoice-paper {
+    padding: 0;
+  }
+  .crm-invoice-paper tr {
+    break-inside: avoid;
+  }
+  .crm-invoice-paper thead {
+    display: table-header-group;
+  }
+}

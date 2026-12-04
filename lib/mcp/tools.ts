@@ -1,6 +1,17 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod/v4';
 import { issuer } from '@/lib/mcp/oauth';
+import { canManageBilling } from '@/lib/crm/identity';
+import { issuerId, issueInvoiceInput, saveIssuerInput } from '@/lib/crm/billing-model';
+import {
+  BillingError,
+  getBillingOverview,
+  getInvoice,
+  getInvoiceSources,
+  getIssuerSettings,
+  issueInvoice,
+  saveIssuerSettings,
+} from '@/lib/crm/billing-store';
 import * as board from '@/lib/crm/handlers/board';
 import * as tasks from '@/lib/crm/handlers/tasks';
 import * as hours from '@/lib/crm/handlers/hours';
@@ -40,7 +51,8 @@ function tool<S extends z.ZodObject>(
   description: string,
   schema: S,
   readOnlyHint: boolean,
-  run: (args: z.output<S>) => Promise<Response>,
+  run: (args: z.output<S>, actor: string) => Promise<Response>,
+  availableTo: (actor: string) => boolean = () => true,
 ) {
   return {
     definition: {
@@ -49,10 +61,76 @@ function tool<S extends z.ZodObject>(
       inputSchema: z.toJSONSchema(schema, { io: 'input', target: 'draft-7' }),
       annotations: { readOnlyHint, openWorldHint: false },
     },
-    call: (args: unknown) => run(schema.parse(args)),
+    availableTo,
+    call: (args: unknown, actor: string) => run(schema.parse(args), actor),
   };
 }
+async function billingResult(operation: () => Promise<unknown>) {
+  try {
+    return Response.json(await operation(), {
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
+  } catch (error) {
+    if (error instanceof BillingError)
+      return Response.json({ error: error.message }, { status: error.status });
+    throw error;
+  }
+}
+
 export const crmTools = [
+  tool(
+    'crm_invoice_issuer',
+    'Read a configured issuer profile and its current revision.',
+    z.object({ issuer: issuerId }),
+    true,
+    ({ issuer }, actor) => billingResult(() => getIssuerSettings(actor, issuer)),
+    canManageBilling,
+  ),
+  tool(
+    'crm_save_invoice_issuer',
+    'Save an issuer profile using its current revision. Use an empty revision only for a new profile.',
+    saveIssuerInput,
+    false,
+    (input, actor) => billingResult(() => saveIssuerSettings(actor, input)),
+    canManageBilling,
+  ),
+  tool(
+    'crm_billing_overview',
+    'Read eligible invoice projects and issued invoice summaries.',
+    z.object({}),
+    true,
+    (_args, actor) => billingResult(() => getBillingOverview(actor)),
+    canManageBilling,
+  ),
+  tool(
+    'crm_invoice_sources',
+    'Read work and milestones available to invoice for a project.',
+    project,
+    true,
+    ({ project }, actor) => billingResult(() => getInvoiceSources(actor, project)),
+    canManageBilling,
+  ),
+  tool(
+    'crm_issue_invoice',
+    'Issue an invoice from a selected issuer and reviewed work items. Only issue after the user has confirmed the invoice. Reuse the request UUID on retry.',
+    issueInvoiceInput,
+    false,
+    (input, actor) => billingResult(() => issueInvoice(actor, input)),
+    canManageBilling,
+  ),
+  tool(
+    'crm_invoice',
+    'Read an issued invoice snapshot by UUID.',
+    z.object({ id: z.uuid() }),
+    true,
+    ({ id }, actor) =>
+      billingResult(async () => {
+        const invoice = await getInvoice(actor, id);
+        if (!invoice) throw new BillingError('Invoice not found.', 404);
+        return invoice;
+      }),
+    canManageBilling,
+  ),
   tool(
     'crm_board',
     'Read all projects and customers, labeled project links with IDs and URLs, stages, next actions, task counts, installments, payments, fixed-installment totals and the current board version. Filter the result for board search or closed projects.',

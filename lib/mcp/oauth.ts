@@ -53,11 +53,14 @@ export async function lookup(kind: string, token: string, consume = false) {
 }
 export async function authorized(req: Request) {
   const header = req.headers.get('authorization') || '';
-  if (!header.startsWith('Bearer ')) return false;
+  if (!header.startsWith('Bearer ')) return null;
   const g = await lookup('access', header.slice(7));
-  return (
-    !!g && members.has(g.email) && supportedResource(g.resource) && g.scope === scope
-  );
+  return typeof g?.email === 'string' &&
+    members.has(g.email) &&
+    supportedResource(g.resource) &&
+    g.scope === scope
+    ? g.email
+    : null;
 }
 export function getAuthorizationClient(q: URLSearchParams) {
   const client = getOAuthClient(q.get('client_id'));

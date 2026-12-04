@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { signOut } from 'next-auth/react';
+import Link from 'next/link';
 import { CrmBrand } from './brand';
 import ProjectTasks from './project-tasks';
 import ProjectLinks from './project-links';
@@ -211,7 +212,7 @@ function blank(stage: Engagement['stage'] = 'New lead'): Draft {
     },
   };
 }
-export default function Workspace({ currentMember }: { currentMember: string }) {
+export default function Workspace({ currentMember, billingAccess = false }: { currentMember: string; billingAccess?: boolean }) {
   const [board, setBoard] = useState<Board | null>(null),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
@@ -479,6 +480,7 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
       <header className="crm-topbar">
         <CrmBrand />
         <span className="crm-workspace-label">Project workspace</span>
+        {billingAccess && <Link href={{ pathname: '/crm/billing' }}>Billing</Link>}
         <form
           onSubmit={(e) => {
             e.preventDefault();

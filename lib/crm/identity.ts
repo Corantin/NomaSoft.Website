@@ -46,3 +46,7 @@ export async function verifyCode(email: string, code: string) {
   const grant = randomUUID();
   return (await consumeCode(email, codeDigest(email, code), grant)) ? grant : null;
 }
+
+export function canManageBilling(email: unknown): email is string {
+  return email === 'corantin.noll@gmail.com' && members.has(email);
+}

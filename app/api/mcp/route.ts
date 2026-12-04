@@ -5,7 +5,8 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: Request) {
   const origin = req.headers.get('origin');
   if (origin && !supportedOrigin(origin)) return new Response(null, { status: 403 });
-  if (!(await authorized(req)))
+  const actor = await authorized(req);
+  if (!actor)
     return new Response(null, {
       status: 401,
       headers: {
@@ -44,12 +45,16 @@ export async function POST(req: Request) {
     case 'ping':
       return result({});
     case 'tools/list':
-      return result({ tools: crmTools.map((t) => t.definition) });
+      return result({
+        tools: crmTools
+          .filter((tool) => tool.availableTo(actor))
+          .map((tool) => tool.definition),
+      });
     case 'tools/call': {
       const tool = crmTools.find((t) => t.definition.name === body.params?.name);
-      if (!tool) return error(-32602, 'Unknown CRM tool');
+      if (!tool?.availableTo(actor)) return error(-32602, 'Unknown CRM tool');
       try {
-        const response = await tool.call(body.params.arguments ?? {});
+        const response = await tool.call(body.params.arguments ?? {}, actor);
         return result({
           content: [{ type: 'text', text: await response.text() }],
           isError: !response.ok,

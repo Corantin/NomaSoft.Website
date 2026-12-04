@@ -1,0 +1,134 @@
+import { z } from 'zod/v4';
+
+export const issuerIds = ['kevin', 'corantin', 'nomasoft-inc'] as const;
+export const issuerId = z.enum(issuerIds);
+export type IssuerId = z.infer<typeof issuerId>;
+export const issuerLabels: Record<IssuerId, string> = {
+  kevin: 'Kevin',
+  corantin: 'Corantin',
+  'nomasoft-inc': 'NomaSoft Inc.',
+};
+
+const date = z.iso.date();
+const registration = z.discriminatedUnion('status', [
+  z.object({ status: z.enum(['pending', 'not-registered']) }),
+  z.object({
+    status: z.literal('registered'),
+    number: z
+      .string()
+      .trim()
+      .min(1)
+      .max(30)
+      .regex(/^[a-zA-Z0-9 -]+$/),
+    effectiveOn: date,
+  }),
+]);
+
+export const issuerProfile = z.object({
+  legalName: z.string().trim().max(180),
+  address: z.string().trim().max(400),
+  billingEmail: z.union([z.literal(''), z.email().max(254)]),
+  neq: z.union([z.literal(''), z.string().regex(/^\d{10}$/)]),
+  incorporatedOn: z.union([z.literal(''), date]),
+  gst: registration,
+  qst: registration,
+  currency: z.literal('CAD'),
+  prefix: z
+    .string()
+    .trim()
+    .regex(/^[A-Z0-9-]{1,20}$/),
+  paymentDays: z.number().int().min(0).max(365),
+  paymentInstructions: z.string().trim().max(600),
+});
+export type IssuerProfile = z.infer<typeof issuerProfile>;
+
+export function defaultIssuer(id: IssuerId): IssuerProfile {
+  return {
+    legalName: id === 'nomasoft-inc' ? issuerLabels[id] : '',
+    address: '',
+    billingEmail: '',
+    neq: '',
+    incorporatedOn: '',
+    gst: { status: 'pending' },
+    qst: { status: 'pending' },
+    currency: 'CAD',
+    prefix: { kevin: 'KM', corantin: 'CN', 'nomasoft-inc': 'NS' }[id],
+    paymentDays: 30,
+    paymentInstructions: '',
+  };
+}
+
+export type IssuerSettings = {
+  profile: IssuerProfile;
+  revision: string;
+  updatedAt: string | null;
+};
+export const saveIssuerInput = z.object({
+  issuer: issuerId,
+  revision: z.string().max(36),
+  profile: issuerProfile,
+});
+
+export const taxTreatments = [
+  'quebec-standard',
+  'no-tax-collected',
+  'zero-rated',
+  'exempt',
+] as const;
+export const taxLabels: Record<(typeof taxTreatments)[number], string> = {
+  'quebec-standard': 'Québec standard rate',
+  'no-tax-collected': 'Supplier not registered',
+  'zero-rated': 'Zero-rated supply',
+  exempt: 'Exempt supply',
+};
+
+export const issueInvoiceInput = z.object({
+  requestId: z.uuid(),
+  issuer: issuerId,
+  issuerRevision: z.uuid(),
+  project: z.uuid(),
+  customerName: z.string().trim().min(1).max(180),
+  customerAddress: z.string().trim().min(1).max(400),
+  servicePeriod: z.string().trim().min(1).max(180),
+  taxTreatment: z.enum(taxTreatments),
+  expectedSubtotalCents: z.number().int().positive(),
+  sources: z.array(z.string().min(1).max(100)).min(1).max(300),
+});
+export type IssueInvoiceInput = z.infer<typeof issueInvoiceInput>;
+
+export type InvoiceLine = {
+  description: string;
+  amountCents: number;
+  minutes?: number;
+  rateCents?: number;
+};
+
+export type Invoice = {
+  id: string;
+  number: string;
+  issuedOn: string;
+  dueOn: string;
+  profile: IssuerProfile;
+  lines: InvoiceLine[];
+  subtotalCents: number;
+  gstCents: number;
+  qstCents: number;
+  totalCents: number;
+  input: IssueInvoiceInput;
+};
+
+export function invoiceAmounts(
+  subtotalCents: number,
+  treatment: IssueInvoiceInput['taxTreatment'],
+) {
+  const gstCents =
+    treatment === 'quebec-standard' ? Math.round((subtotalCents * 5) / 100) : 0;
+  const qstCents =
+    treatment === 'quebec-standard' ? Math.round((subtotalCents * 9975) / 100000) : 0;
+  return {
+    subtotalCents,
+    gstCents,
+    qstCents,
+    totalCents: subtotalCents + gstCents + qstCents,
+  };
+}

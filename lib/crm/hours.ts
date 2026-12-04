@@ -17,7 +17,9 @@ export async function hoursService(payload: unknown) {
   return response.json();
 }
 
-export async function readTrackedHours(): Promise<TrackedHours[]> {
+export async function readTrackedHours(): Promise<
+  (TrackedHours & { date?: string; member?: string; description?: string })[]
+> {
   try {
     const { work } = await hoursService({ action: 'read' });
     if (!Array.isArray(work)) throw Error();
