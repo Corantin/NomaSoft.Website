@@ -1,9 +1,9 @@
 'use client';
 
-export default function PrintInvoice() {
+export default function PrintInvoice({ label }: { label: string }) {
   return (
     <button className="crm-primary crm-invoice-print" onClick={() => window.print()}>
-      Print / Save as PDF
+      {label}
     </button>
   );
 }

@@ -111,6 +111,7 @@ export default function IssuerForm({
           prefix: field('prefix').toUpperCase(),
           paymentDays: Number(field('paymentDays')),
           paymentInstructions: field('paymentInstructions'),
+          paymentInstructionsEn: field('paymentInstructionsEn'),
         },
       });
       if (result.data) {
@@ -209,13 +210,21 @@ export default function IssuerForm({
               defaultValue={profile.paymentDays}
             />
           </Field>
-          <Field label="Payment instructions printed on invoices">
+          <Field label="Payment instructions (French / default)">
             <textarea
               name="paymentInstructions"
               maxLength={600}
               defaultValue={profile.paymentInstructions}
             />
           </Field>
+          <Field label="Payment instructions (English, optional)">
+            <textarea
+              name="paymentInstructionsEn"
+              maxLength={600}
+              defaultValue={profile.paymentInstructionsEn}
+            />
+          </Field>
+          <p>English invoices use the default instructions if this field is blank.</p>
         </fieldset>
         <div className="crm-billing-actions">
           <button className="crm-primary" disabled={busy}>

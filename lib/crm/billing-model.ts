@@ -39,6 +39,7 @@ export const issuerProfile = z.object({
     .regex(/^[A-Z0-9-]{1,20}$/),
   paymentDays: z.number().int().min(0).max(365),
   paymentInstructions: z.string().trim().max(600),
+  paymentInstructionsEn: z.string().trim().max(600).optional(),
 });
 export type IssuerProfile = z.infer<typeof issuerProfile>;
 
@@ -82,7 +83,20 @@ export const taxLabels: Record<(typeof taxTreatments)[number], string> = {
   exempt: 'Exempt supply',
 };
 
+export const invoiceLanguages = ['fr', 'en'] as const;
+export type InvoiceLanguage = (typeof invoiceLanguages)[number];
+
+export function invoicePaymentInstructions(
+  profile: IssuerProfile,
+  language: InvoiceLanguage,
+) {
+  return language === 'en' && profile.paymentInstructionsEn
+    ? profile.paymentInstructionsEn
+    : profile.paymentInstructions;
+}
+
 export const issueInvoiceInput = z.object({
+  language: z.enum(invoiceLanguages).default('fr'),
   requestId: z.uuid(),
   issuer: issuerId,
   issuerRevision: z.uuid(),
@@ -114,7 +128,7 @@ export type Invoice = {
   gstCents: number;
   qstCents: number;
   totalCents: number;
-  input: IssueInvoiceInput;
+  input: Omit<IssueInvoiceInput, 'language'> & { language?: InvoiceLanguage };
 };
 
 export function invoiceAmounts(

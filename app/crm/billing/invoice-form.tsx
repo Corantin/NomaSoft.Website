@@ -9,6 +9,7 @@ import {
   issuerLabels,
   taxLabels,
   taxTreatments,
+  type InvoiceLanguage,
   type IssueInvoiceInput,
   type IssuerId,
   type IssuerSettings,
@@ -23,6 +24,7 @@ export default function InvoiceForm({
   projects: { id: string; title: string; customer: string }[];
 }) {
   const [issuer, setIssuer] = useState<IssuerId>('nomasoft-inc');
+  const [language, setLanguage] = useState<InvoiceLanguage>('fr');
   const [settings, setSettings] = useState<IssuerSettings>();
   const [project, setProject] = useState('');
   const [sources, setSources] = useState<Source[]>();
@@ -85,6 +87,7 @@ export default function InvoiceForm({
       requestId: crypto.randomUUID(),
       issuer,
       issuerRevision: settings.revision,
+      language,
       project,
       taxTreatment: tax,
       sources: selected,
@@ -116,6 +119,16 @@ export default function InvoiceForm({
     <form className="crm-billing-form" onSubmit={startReview}>
       <fieldset disabled={!!review}>
         <legend>New invoice</legend>
+        <label className="crm-field">
+          <span>Invoice language</span>
+          <select
+            value={language}
+            onChange={(event) => setLanguage(event.target.value as InvoiceLanguage)}
+          >
+            <option value="fr">Français</option>
+            <option value="en">English</option>
+          </select>
+        </label>
         <div className="crm-pair">
           <label className="crm-field">
             <span>Invoice issuer</span>

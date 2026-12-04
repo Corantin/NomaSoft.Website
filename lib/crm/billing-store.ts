@@ -8,6 +8,8 @@ import { coveredMinutesByEntry } from './model';
 import {
   defaultIssuer,
   issueInvoiceInput,
+  invoicePaymentInstructions,
+  type InvoiceLanguage,
   invoiceAmounts,
   saveIssuerInput,
   type Invoice,
@@ -120,7 +122,7 @@ export async function getBillingOverview(actor: unknown) {
   };
 }
 
-async function projectSources(projectId: string) {
+async function projectSources(projectId: string, language: InvoiceLanguage = 'fr') {
   const board = await crmRecords();
   const project = board.engagements.find(({ id }) => id === projectId);
   if (!project) throw new BillingError('Project not found.', 404);
@@ -140,6 +142,7 @@ async function projectSources(projectId: string) {
   if (!rateCents)
     throw new BillingError('Set the project’s confirmed hourly rate before invoicing.');
   const covered = coveredMinutesByEntry(projectId, board.payments);
+  const service = language === 'en' ? 'Professional services' : 'Services professionnels';
   return (await readTrackedHours()).flatMap((entry) => {
     if (entry.engagementId !== projectId) return [];
     const minutes = entry.minutes - (covered.get(entry.id) ?? 0);
@@ -147,7 +150,7 @@ async function projectSources(projectId: string) {
     return [
       {
         id: entry.id,
-        description: ['Services professionnels', entry.date].filter(Boolean).join(' · '),
+        description: [service, entry.date].filter(Boolean).join(' · '),
         selectionLabel:
           [entry.date, entry.member, entry.description].filter(Boolean).join(' · ') ||
           'Services professionnels',
@@ -204,7 +207,10 @@ export async function issueInvoice(actor: unknown, payload: unknown) {
     const { raw, records } = await readBilling();
     const previous = records.invoices.find(({ id }) => id === input.requestId);
     if (previous) {
-      if (JSON.stringify(previous.input) === JSON.stringify(input)) return previous;
+      if (
+        JSON.stringify(issueInvoiceInput.parse(previous.input)) === JSON.stringify(input)
+      )
+        return previous;
       throw new BillingError('This issuance request was already used.', 409);
     }
 
@@ -218,7 +224,7 @@ export async function issueInvoice(actor: unknown, payload: unknown) {
       !profile.legalName ||
       !profile.address ||
       !profile.billingEmail ||
-      !profile.paymentInstructions
+      !invoicePaymentInstructions(profile, input.language)
     )
       throw new BillingError(
         'Complete the issuer’s legal details and payment instructions first.',
@@ -260,7 +266,7 @@ export async function issueInvoice(actor: unknown, payload: unknown) {
         'At least one selected item has already been invoiced.',
         409,
       );
-    available ??= await projectSources(input.project);
+    available ??= await projectSources(input.project, input.language);
     const lines = available
       .filter(({ id }) => requested.has(id))
       .map(({ id, selectionLabel, ...line }) => line);

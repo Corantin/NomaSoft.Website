@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const ts = require('typescript');
+const { createElement } = require('react');
+const { renderToStaticMarkup } = require('react-dom/server');
 
 function load(path, dependencies = {}) {
   const source = readFileSync(resolve(__dirname, '../..', path), 'utf8');
@@ -13,6 +15,7 @@ function load(path, dependencies = {}) {
     ts.transpile(source, {
       module: ts.ModuleKind.CommonJS,
       target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
     }),
   )((name) => (name in dependencies ? dependencies[name] : require(name)), exports);
   return exports;
@@ -78,7 +81,12 @@ function fixture() {
     taxTreatment: 'quebec-standard',
     sources: ['work-1'],
   };
-  return { billing, model, identity, state, update, issue };
+  function makeInvoiceLegacy() {
+    const stored = JSON.parse(raw);
+    delete stored.invoices[0].input.language;
+    raw = JSON.stringify(stored);
+  }
+  return { billing, model, identity, state, update, issue, makeInvoiceLegacy };
 }
 
 test('billing data is private and issuer settings are independent and versioned', async () => {
@@ -134,6 +142,52 @@ test('issuing snapshots the issuer and blocks stale totals and duplicate work', 
     update.profile.address,
   );
   assert.deepEqual(await billing.getInvoiceSources(admin, project), []);
+});
+
+test('invoice print uses its saved language and older invoices remain French', async () => {
+  for (const language of ['en', 'fr']) {
+    const { billing, model, update, issue, makeInvoiceLegacy } = fixture();
+    const { revision } = await billing.saveIssuerSettings(admin, {
+      ...update,
+      profile: { ...update.profile, paymentInstructionsEn: 'Pay by e-transfer' },
+    });
+    const input = {
+      ...issue,
+      issuerRevision: revision,
+      ...(language === 'en' ? { language } : {}),
+    };
+    const invoice = await billing.issueInvoice(admin, input);
+    assert.equal(invoice.input.language, language);
+    if (language === 'fr') makeInvoiceLegacy();
+    const replay = await billing.issueInvoice(admin, input);
+    assert.equal(replay.id, invoice.id);
+    await assert.rejects(
+      billing.issueInvoice(admin, {
+        ...input,
+        language: language === 'en' ? 'fr' : 'en',
+      }),
+      { status: 409 },
+    );
+    const { default: Page } = load('app/crm/billing/invoices/[id]/page.tsx', {
+      '@/lib/crm/billing-session': { billingSession: async () => admin },
+      '@/lib/crm/billing-store': billing,
+      '@/lib/crm/billing-model': model,
+      './copy': load('app/crm/billing/invoices/[id]/copy.ts'),
+      './print': { default: ({ label }) => createElement('button', null, label) },
+    });
+    const markup = renderToStaticMarkup(await Page({ params: { id: invoice.id } }));
+    if (language === 'en') {
+      assert.match(markup, /lang="en-CA"/);
+      assert.match(markup, /<h1>Invoice<\/h1>/);
+      assert.match(markup, /Professional services/);
+      assert.match(markup, /Pay by e-transfer/);
+    } else {
+      assert.match(markup, /lang="fr-CA"/);
+      assert.match(markup, /<h1>Facture<\/h1>/);
+      assert.match(markup, /Services professionnels/);
+      assert.match(markup, /Paiement par virement/);
+    }
+  }
 });
 
 test('MCP billing discovery and calls use the authenticated actor', async () => {
