@@ -2,6 +2,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/crm/next-auth';
 import { getAuthorizationClient } from '@/lib/mcp/oauth';
 import { LoginForm } from '../login/form';
+import { CrmBrand } from '../brand';
 import '../workspace.css';
 export const dynamic = 'force-dynamic';
 export default async function Connect({
@@ -18,6 +19,7 @@ export default async function Connect({
   return (
     <main className="crm crm-login">
       <section>
+        <CrmBrand />
         <h1>Connect {client.name} to NomaSoft CRM</h1>
         {session?.user?.email ? (
           <form method="post" action="/api/crm/oauth/approve">
@@ -28,8 +30,8 @@ export default async function Connect({
             <input type="hidden" name="request" value={q.toString()} />
             <button className="crm-primary" name="decision" value="allow">
               Allow access
-            </button>{' '}
-            <button name="decision" value="deny">
+            </button>
+            <button className="crm-secondary" name="decision" value="deny">
               Cancel
             </button>
           </form>

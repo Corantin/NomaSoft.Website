@@ -11,19 +11,26 @@ import {
   ArrowDownLeft,
   ArrowRight,
   CalendarDays,
+  CircleCheck,
   Columns3,
+  FileText,
+  Flower2,
   ListChecks,
   GripVertical,
   Globe,
   Github,
-  Layers3,
   Pencil,
   Plus,
   RefreshCw,
   Search,
+  Snowflake,
+  Sparkles,
+  Sprout,
+  Wrench,
   X,
 } from 'lucide-react';
 import { signOut } from 'next-auth/react';
+import { CrmBrand } from './brand';
 import ProjectTasks from './project-tasks';
 import ProjectLinks from './project-links';
 import ProjectNotes from './project-notes';
@@ -50,6 +57,15 @@ const stageDescriptions: Record<Engagement['stage'], string> = {
   Closed:
     'The project has ended, either after delivery or because the opportunity did not proceed.',
 };
+const stageIcons = {
+  'New lead': Sprout,
+  'Meeting to schedule': CalendarDays,
+  Proposal: FileText,
+  Ongoing: Flower2,
+  Maintenance: Wrench,
+  'On ice': Snowflake,
+  Closed: CircleCheck,
+} satisfies Record<Engagement['stage'], typeof Sprout>;
 const partners = ['Corantin', 'Kafan'];
 const sharedTeam = partners.join(' & ');
 const money = (cents: number) =>
@@ -384,28 +400,27 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
   );
   return (
     <main className="crm">
-      <nav>
-        <strong>
-          <Layers3 size={23} /> NomaSoft
-        </strong>
-        <span className="crm-nav-rule" />
-        Project workspace
+      <header className="crm-topbar">
+        <CrmBrand />
+        <span className="crm-workspace-label">Project workspace</span>
         <form
           onSubmit={(e) => {
             e.preventDefault();
             void signOut({ callbackUrl: '/crm/login' });
           }}
         >
-          <button>Sign out</button>
+          <button className="crm-secondary">Sign out</button>
         </form>
-      </nav>
+      </header>
       <div className="crm-main">
         <div className="crm-title">
+          <Sparkles className="crm-title-sparkles" aria-hidden="true" />
           <div>
             <h1>Project pipeline</h1>
             <p>
-              {open.length} open project{open.length === 1 ? '' : 's'} <span>·</span>{' '}
-              {deals.length} project{deals.length === 1 ? '' : 's'}
+              {open.length} open project{open.length === 1 ? '' : 's'}{' '}
+              <span aria-hidden="true">·</span> {deals.length} project
+              {deals.length === 1 ? '' : 's'}
             </p>
           </div>
           <button className="crm-primary" disabled={!board || busy} onClick={() => add()}>
@@ -452,6 +467,7 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
             {stages
               .filter((s) => closed || s !== 'Closed')
               .map((stage, i) => {
+                const StageIcon = stageIcons[stage];
                 const cards = visible
                   .filter((d) => d.stage === stage)
                   .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
@@ -484,7 +500,9 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                     }}
                   >
                     <h2>
-                      <i />
+                      <span className="crm-stage-icon">
+                        <StageIcon size={15} aria-hidden="true" />
+                      </span>
                       <span
                         className="crm-stage-help"
                         onMouseEnter={() => setStageTip(stage)}
