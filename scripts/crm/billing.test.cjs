@@ -196,6 +196,29 @@ test('invoice print uses its saved language and older invoices remain French', a
   }
 });
 
+test('fixed-price invoices omit the rate column in both languages', async () => {
+  const { billing, model, update, issue } = fixture();
+  const { revision } = await billing.saveIssuerSettings(admin, update);
+  const invoice = await billing.issueInvoice(admin, {
+    ...issue,
+    issuerRevision: revision,
+  });
+  const { default: Document } = invoiceDocument(model);
+  for (const language of ['fr', 'en']) {
+    const localized = { ...invoice, input: { ...invoice.input, language } };
+    const hourly = renderToStaticMarkup(createElement(Document, { invoice: localized }));
+    assert.match(hourly, /<th scope="col">(Tarif|Rate)<\/th>/);
+    const fixed = {
+      ...localized,
+      lines: [{ description: 'Project milestone', amountCents: invoice.totalCents }],
+    };
+    const markup = renderToStaticMarkup(createElement(Document, { invoice: fixed }));
+    assert.doesNotMatch(markup, /<th scope="col">(Tarif|Rate)<\/th>/);
+    assert.equal((markup.match(/<th scope="col">/g) ?? []).length, 3);
+    assert.equal((markup.match(/<td>/g) ?? []).length, 3);
+  }
+});
+
 function invoiceDocument(model) {
   return load('app/crm/billing/invoices/[id]/document.tsx', {
     '@/lib/crm/billing-model': model,

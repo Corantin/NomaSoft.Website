@@ -14,6 +14,7 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
     }).format(cents / 100);
   const editedAt = invoice.edits?.at(-1)?.at;
   const taxNote = copy.taxes[input.taxTreatment];
+  const showRate = invoice.lines.some(({ rateCents }) => typeof rateCents === 'number');
 
   return (
     <>
@@ -60,11 +61,10 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
         <table>
           <thead>
             <tr>
-              {copy.headers.map((header) => (
-                <th scope="col" key={header}>
-                  {header}
-                </th>
-              ))}
+              <th scope="col">{copy.headers.description}</th>
+              <th scope="col">{copy.headers.quantity}</th>
+              {showRate && <th scope="col">{copy.headers.rate}</th>}
+              <th scope="col">{copy.headers.amount}</th>
             </tr>
           </thead>
           <tbody>
@@ -78,7 +78,13 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
                       }).format(line.minutes / 60) + ' h'
                     : '1'}
                 </td>
-                <td>{line.rateCents ? money(line.rateCents) + '/h' : '—'}</td>
+                {showRate && (
+                  <td>
+                    {typeof line.rateCents === 'number'
+                      ? money(line.rateCents) + '/h'
+                      : '—'}
+                  </td>
+                )}
                 <td>{money(line.amountCents)}</td>
               </tr>
             ))}
