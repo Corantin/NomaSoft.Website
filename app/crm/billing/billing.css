@@ -81,6 +81,9 @@
   flex-basis: 100%;
   text-align: right;
 }
+.crm-billing-history + .crm-billing-history {
+  margin-top: 24px;
+}
 .crm-billing-history h2 {
   margin: 18px 0 8px;
   font-size: 19px;

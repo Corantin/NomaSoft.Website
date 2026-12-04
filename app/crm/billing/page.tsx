@@ -13,6 +13,8 @@ export default async function BillingPage({
   const actor = await billingSession();
   if (!actor) notFound();
   const { projects, invoices } = await getBillingOverview(actor);
+  const issued = invoices.filter(({ voidedAt }) => !voidedAt);
+  const archived = invoices.filter(({ voidedAt }) => !!voidedAt);
   const initialProject = projects.find(({ id }) => id === searchParams.project)?.id ?? '';
   return (
     <>
@@ -25,39 +27,53 @@ export default async function BillingPage({
         projects={projects}
         initialProject={initialProject}
       />
-      <section className="crm-billing-history" aria-labelledby="invoice-history">
-        <h2 id="invoice-history">Issued invoices</h2>
-        {invoices.length === 0 && <p>No invoices issued yet.</p>}
-        {invoices.map((invoice) => (
-          <div key={invoice.id} className="crm-invoice-history-entry">
-            <Link
-              href={{ pathname: `/crm/billing/invoices/${invoice.id}` }}
-              className="crm-billing-history-row"
-            >
-              <strong>
-                {invoice.number}
-                {invoice.voidedAt && <small className="crm-invoice-void">Void</small>}
-              </strong>
-              <span>{invoice.customerName}</span>
-              <span>{invoice.issuedOn}</span>
-              <span>
-                {new Intl.NumberFormat('en-CA', {
-                  style: 'currency',
-                  currency: invoice.currency,
-                }).format(invoice.totalCents / 100)}{' '}
-                {invoice.currency}
-              </span>
-            </Link>
-            {!invoice.voidedAt && (
-              <InvoiceRowActions
-                invoiceId={invoice.id}
-                number={invoice.number}
-                revision={invoice.documentRevision}
-              />
-            )}
-          </div>
-        ))}
-      </section>
+      <InvoiceHistory invoices={issued} />
+      {archived.length > 0 && <InvoiceHistory invoices={archived} archived />}
     </>
+  );
+}
+
+function InvoiceHistory({
+  invoices,
+  archived = false,
+}: {
+  invoices: Awaited<ReturnType<typeof getBillingOverview>>['invoices'];
+  archived?: boolean;
+}) {
+  const headingId = archived ? 'archived-invoices' : 'issued-invoices';
+  return (
+    <section className="crm-billing-history" aria-labelledby={headingId}>
+      <h2 id={headingId}>{archived ? 'Archived invoices' : 'Issued invoices'}</h2>
+      {invoices.length === 0 && <p>No active invoices.</p>}
+      {invoices.map((invoice) => (
+        <div key={invoice.id} className="crm-invoice-history-entry">
+          <Link
+            href={{ pathname: `/crm/billing/invoices/${invoice.id}` }}
+            className="crm-billing-history-row"
+          >
+            <strong>
+              {invoice.number}
+              {invoice.voidedAt && <small className="crm-invoice-void">Void</small>}
+            </strong>
+            <span>{invoice.customerName}</span>
+            <span>{invoice.issuedOn}</span>
+            <span>
+              {new Intl.NumberFormat('en-CA', {
+                style: 'currency',
+                currency: invoice.currency,
+              }).format(invoice.totalCents / 100)}{' '}
+              {invoice.currency}
+            </span>
+          </Link>
+          {!invoice.voidedAt && (
+            <InvoiceRowActions
+              invoiceId={invoice.id}
+              number={invoice.number}
+              revision={invoice.documentRevision}
+            />
+          )}
+        </div>
+      ))}
+    </section>
   );
 }

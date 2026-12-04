@@ -23,7 +23,7 @@ export default function InvoiceRowActions({
     if (
       busy ||
       !window.confirm(
-        `Void invoice ${number}? Its customer link will stop working. The invoice will remain in the history as void.`,
+        `Void invoice ${number}? Its customer link will stop working. The invoice will move to Archived invoices.`,
       )
     )
       return;
