@@ -360,16 +360,17 @@ test('invoice email uses the saved balance, escapes issuer text, and sends throu
     status: 409,
   });
   assert.equal(called.length, 0);
-  assert.deepEqual(await sendInvoiceEmail(admin, request), {
-    id: 'test-receipt',
-    recipient: request.recipient,
-  });
+  const sent = await sendInvoiceEmail(admin, request);
+  assert.equal(sent.id, 'test-receipt');
+  assert.equal(sent.recipient, request.recipient);
+  assert.match(sent.acceptedAt, /^\d{4}-\d{2}-\d{2}T/);
   assert.equal(called.length, 1);
   const savedReceipt = (await billing.getInvoiceDelivery(admin, invoice.id))
     .emailReceipts[0];
   assert.equal(savedReceipt.recipient, request.recipient);
   assert.equal(savedReceipt.id, 'test-receipt');
-  await sendInvoiceEmail(admin, request);
+  assert.equal(savedReceipt.acceptedAt, sent.acceptedAt);
+  assert.deepEqual(await sendInvoiceEmail(admin, request), sent);
   assert.equal(called.length, 1);
 
   const [url, options] = called[0];

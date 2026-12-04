@@ -78,7 +78,7 @@ export async function sendInvoiceEmail(actor: unknown, input: unknown) {
   if (prior) {
     if (prior.recipient !== recipient || prior.deliveryRevision !== revision)
       throw new BillingError('This email request was already used.', 409);
-    return { id: prior.id, recipient: prior.recipient };
+    return { id: prior.id, recipient: prior.recipient, acceptedAt: prior.acceptedAt };
   }
   const url = publicInvoiceUrl(invoice);
   if (!url || !invoice.delivery || invoice.delivery.revision !== revision)
@@ -133,5 +133,5 @@ export async function sendInvoiceEmail(actor: unknown, input: unknown) {
     deliveryRevision: revision,
     acceptedAt: new Date().toISOString(),
   });
-  return { id: receipt.id, recipient: receipt.recipient };
+  return { id: receipt.id, recipient: receipt.recipient, acceptedAt: receipt.acceptedAt };
 }

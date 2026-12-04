@@ -12,6 +12,16 @@ type Delivery = {
   emailReceipts: InvoiceEmailReceipt[];
 };
 
+const sentAt = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Toronto',
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  timeZoneName: 'short',
+});
+
 export default function DeliveryForm({
   invoiceId,
   initial,
@@ -24,12 +34,16 @@ export default function DeliveryForm({
     initial.balanceCents === null ? '' : (initial.balanceCents / 100).toFixed(2),
   );
   const [interacUrl, setInteracUrl] = useState(initial.interacUrl);
-  const [recipient, setRecipient] = useState(
-    initial.emailReceipts.at(-1)?.recipient ?? '',
+  const [lastEmail, setLastEmail] = useState(() =>
+    initial.emailReceipts.reduce<
+      Pick<InvoiceEmailReceipt, 'recipient' | 'acceptedAt'> | undefined
+    >(
+      (latest, receipt) =>
+        !latest || latest.acceptedAt < receipt.acceptedAt ? receipt : latest,
+      undefined,
+    ),
   );
-  const [lastRecipient, setLastRecipient] = useState(
-    initial.emailReceipts.at(-1)?.recipient,
-  );
+  const [recipient, setRecipient] = useState(lastEmail?.recipient ?? '');
   const [requestId, setRequestId] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ message: string; error: boolean }>();
@@ -91,7 +105,10 @@ export default function DeliveryForm({
       });
       if (result.data) {
         setRequestId('');
-        setLastRecipient(result.data.recipient);
+        const email = result.data;
+        setLastEmail((latest) =>
+          !latest || latest.acceptedAt < email.acceptedAt ? email : latest,
+        );
         setNotice({
           message:
             'Invoice email accepted for delivery to ' + result.data.recipient + '.',
@@ -112,12 +129,15 @@ export default function DeliveryForm({
     <section className="crm-billing-delivery" aria-labelledby="delivery-title">
       <h2 id="delivery-title">Customer link and email</h2>
       <p>
-        {lastRecipient ? (
+        {lastEmail ? (
           <>
-            Last email sent to <strong>{lastRecipient}</strong>
+            Last email sent to <strong>{lastEmail.recipient}</strong> on{' '}
+            <time dateTime={lastEmail.acceptedAt}>
+              {sentAt.format(new Date(lastEmail.acceptedAt))}
+            </time>
           </>
         ) : (
-          'No recipient recorded in the CRM.'
+          'No invoice email recorded in the CRM.'
         )}
       </p>
       <form
