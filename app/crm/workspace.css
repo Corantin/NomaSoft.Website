@@ -460,7 +460,6 @@
   }
   .crm-board {
     grid-auto-columns: 85%;
-    align-items: start;
   }
   .crm-lane {
     min-height: 280px;
