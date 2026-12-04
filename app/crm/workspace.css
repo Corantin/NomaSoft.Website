@@ -161,6 +161,9 @@
 }
 .crm button:disabled {
   opacity: 0.5;
+  cursor: not-allowed;
+}
+.crm button:disabled[aria-busy='true'] {
   cursor: wait;
 }
 .crm-primary,

@@ -288,7 +288,13 @@ export default function InvoiceForm({
       <div className="crm-billing-actions">
         {review ? (
           <>
-            <button className="crm-primary" type="button" disabled={busy} onClick={issue}>
+            <button
+              className="crm-primary"
+              type="button"
+              disabled={busy}
+              aria-busy={busy}
+              onClick={issue}
+            >
               {busy ? 'Issuing…' : 'Issue invoice'}
             </button>
             <button
