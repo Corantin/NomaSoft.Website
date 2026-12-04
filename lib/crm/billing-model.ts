@@ -1,4 +1,9 @@
 import { z } from 'zod/v4';
+import type { Engagement } from './model';
+
+export function supportsInvoice(model: Engagement['model']) {
+  return model === 'Hourly' || model === 'Fixed installments';
+}
 
 export const issuerIds = ['kevin', 'corantin', 'nomasoft-inc'] as const;
 export const issuerId = z.enum(issuerIds);

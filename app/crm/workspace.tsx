@@ -31,6 +31,7 @@ import ProjectTasks from './project-tasks';
 import ProjectLinks from './project-links';
 import ProjectNotes from './project-notes';
 import AgreementLedger from './agreement-ledger';
+import { supportsInvoice } from '@/lib/crm/billing-model';
 import {
   models,
   acceptsPayments,
@@ -1054,18 +1055,28 @@ export default function Workspace({ currentMember, billingAccess = false }: { cu
             <p>
               {selected.stage} · {selected.owner || sharedTeam}
             </p>
-            <button
-              className="crm-secondary"
-              onClick={() =>
-                setDraft({
-                  client: { ...client },
-                  deal: { ...selected },
-                  version: board.version,
-                })
-              }
-            >
-              <Pencil size={15} /> Edit project
-            </button>
+            <div className="crm-project-actions">
+              <button
+                className="crm-secondary"
+                onClick={() =>
+                  setDraft({
+                    client: { ...client },
+                    deal: { ...selected },
+                    version: board.version,
+                  })
+                }
+              >
+                <Pencil size={15} /> Edit project
+              </button>
+              {billingAccess && supportsInvoice(selected.model) && (
+                <Link
+                  className="crm-secondary"
+                  href={{ pathname: '/crm/billing', query: { project: selected.id } }}
+                >
+                  <Wallet size={15} aria-hidden="true" /> Create invoice
+                </Link>
+              )}
+            </div>
             <ProjectLinks
               key={'links-' + selected.id}
               project={selected}

@@ -15,6 +15,7 @@ import {
   type InvoiceLanguage,
   invoiceAmounts,
   saveIssuerInput,
+  supportsInvoice,
   type Invoice,
   type IssuerId,
   type IssuerSettings,
@@ -106,7 +107,7 @@ export async function getBillingOverview(actor: unknown) {
   const [{ records }, board] = await Promise.all([readBilling(), crmRecords()]);
   return {
     projects: board.engagements
-      .filter(({ model }) => model === 'Hourly' || model === 'Fixed installments')
+      .filter(({ model }) => supportsInvoice(model))
       .map(({ id, title, customerId }) => ({
         id,
         title,

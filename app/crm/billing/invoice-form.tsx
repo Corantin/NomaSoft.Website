@@ -20,13 +20,15 @@ type Source = NonNullable<Awaited<ReturnType<typeof loadSources>>['data']>[numbe
 
 export default function InvoiceForm({
   projects,
+  initialProject,
 }: {
   projects: { id: string; title: string; customer: string }[];
+  initialProject: string;
 }) {
   const [issuer, setIssuer] = useState<IssuerId>('nomasoft-inc');
   const [language, setLanguage] = useState<InvoiceLanguage>('fr');
   const [settings, setSettings] = useState<IssuerSettings>();
-  const [project, setProject] = useState('');
+  const [project, setProject] = useState(initialProject);
   const [sources, setSources] = useState<Source[]>();
   const [selected, setSelected] = useState<string[]>([]);
   const [tax, setTax] = useState<IssueInvoiceInput['taxTreatment'] | ''>('');
