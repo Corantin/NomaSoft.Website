@@ -39,7 +39,7 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
           <h2>{copy.customer}</h2>
           <strong>{input.customerName}</strong>
           {input.customerAddress && <p>{input.customerAddress}</p>}
-          <p>{input.servicePeriod}</p>
+          {input.servicePeriod && <p>{input.servicePeriod}</p>}
         </section>
         <table>
           <thead>

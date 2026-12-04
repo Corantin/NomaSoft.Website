@@ -200,8 +200,8 @@ export default function InvoiceForm({
           <textarea name="customerAddress" maxLength={400} />
         </label>
         <label className="crm-field">
-          <span>Service period or milestone</span>
-          <input name="servicePeriod" required maxLength={180} />
+          <span>Service period or milestone (optional)</span>
+          <input name="servicePeriod" maxLength={180} />
         </label>
         <label className="crm-field">
           <span>Tax treatment</span>
