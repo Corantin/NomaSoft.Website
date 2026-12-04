@@ -209,22 +209,22 @@
   padding: 10px;
   scroll-snap-align: start;
 }
-.crm-lane.tone-1 {
+.crm-lane[data-stage='Meeting to schedule'] {
   --tone: #c5a277;
 }
-.crm-lane.tone-2 {
+.crm-lane[data-stage='Proposal'] {
   --tone: #ba94c9;
 }
-.crm-lane.tone-3 {
+.crm-lane[data-stage='Ongoing'] {
   --tone: #82bd9e;
 }
-.crm-lane.tone-4 {
+.crm-lane[data-stage='Maintenance'] {
   --tone: #8aa9d8;
 }
-.crm-lane.tone-5 {
+.crm-lane[data-stage='On ice'] {
   --tone: #8fb6c4;
 }
-.crm-lane.tone-6 {
+.crm-lane[data-stage='Closed'] {
   --tone: #a1a1aa;
 }
 .crm-lane h2 {

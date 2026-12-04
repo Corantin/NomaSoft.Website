@@ -49,6 +49,11 @@ const stageDescriptions: Record<Engagement['stage'], string> = {
   Closed:
     'The project has ended, either after delivery or because the opportunity did not proceed.',
 };
+const boardStages = [
+  'New lead',
+  'On ice',
+  ...stages.filter((stage) => stage !== 'New lead' && stage !== 'On ice'),
+] as const;
 const partners = ['Corantin', 'Kafan'];
 const sharedTeam = partners.join(' & ');
 const money = (cents: number) =>
@@ -449,9 +454,9 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
           </p>
         ) : (
           <div className="crm-board">
-            {stages
+            {boardStages
               .filter((s) => closed || s !== 'Closed')
-              .map((stage, i) => {
+              .map((stage) => {
                 const cards = visible
                   .filter((d) => d.stage === stage)
                   .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
@@ -459,9 +464,7 @@ export default function Workspace({ currentMember }: { currentMember: string }) 
                   <section
                     key={stage}
                     data-stage={stage}
-                    className={
-                      'crm-lane tone-' + i + (target === stage ? ' crm-drop-target' : '')
-                    }
+                    className={'crm-lane' + (target === stage ? ' crm-drop-target' : '')}
                     onDragOver={(e) => {
                       if (dragged) {
                         e.preventDefault();
