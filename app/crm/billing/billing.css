@@ -74,6 +74,13 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+.crm-invoice-actions {
+  justify-content: flex-end;
+}
+.crm-invoice-actions [role='alert'] {
+  flex-basis: 100%;
+  text-align: right;
+}
 .crm-billing-history h2 {
   margin: 18px 0 8px;
   font-size: 19px;

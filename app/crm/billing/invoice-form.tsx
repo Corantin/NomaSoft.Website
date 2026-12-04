@@ -285,18 +285,9 @@ export default function InvoiceForm({
           </div>
         </dl>
       )}
-      <div className="crm-billing-actions">
+      <div className="crm-billing-actions crm-invoice-actions">
         {review ? (
           <>
-            <button
-              className="crm-primary"
-              type="button"
-              disabled={busy}
-              aria-busy={busy}
-              onClick={issue}
-            >
-              {busy ? 'Issuing…' : 'Issue invoice'}
-            </button>
             <button
               className="crm-secondary"
               type="button"
@@ -307,6 +298,15 @@ export default function InvoiceForm({
               }}
             >
               Back to draft
+            </button>
+            <button
+              className="crm-primary"
+              type="button"
+              disabled={busy}
+              aria-busy={busy}
+              onClick={issue}
+            >
+              {busy ? 'Issuing…' : 'Issue invoice'}
             </button>
           </>
         ) : (
