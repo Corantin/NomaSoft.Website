@@ -151,9 +151,12 @@ export function invoiceTaxOptions(profile: IssuerProfile) {
   });
 }
 
-export const issueInvoiceInput = z.object({
+const sourceId = z.string().min(1).max(100);
+export const invoiceCents = z.number().int().positive().max(10_000_000_000);
+export const invoiceMinutes = z.number().int().positive().max(100_000);
+
+export const previewInvoiceInput = z.object({
   language: z.enum(invoiceLanguages).default('fr'),
-  requestId: z.uuid(),
   issuer: issuerId,
   issuerRevision: z.uuid(),
   project: z.uuid(),
@@ -162,17 +165,63 @@ export const issueInvoiceInput = z.object({
   customerAddress: z.string().trim().max(400).default(''),
   servicePeriod: z.string().trim().max(180).default(''),
   taxTreatment: z.enum(taxTreatments),
+  sources: z.array(sourceId).max(300),
+  overrides: z
+    .array(z.object({ sourceId, minutes: invoiceMinutes }))
+    .max(300)
+    .optional(),
+  advance: z
+    .object({
+      description: z.string().trim().min(1).max(600),
+      amountCents: invoiceCents,
+    })
+    .optional(),
+});
+
+const previewRevision = z.string().regex(/^[a-f0-9]{64}$/);
+export const issueInvoiceInput = previewInvoiceInput.extend({
+  requestId: z.uuid(),
   expectedSubtotalCents: z.number().int().positive(),
-  sources: z.array(z.string().min(1).max(100)).min(1).max(300),
+  previewRevision: previewRevision.optional(),
+});
+export const confirmedInvoiceInput = issueInvoiceInput.extend({
+  previewRevision,
+  confirmed: z.literal(true),
 });
 export type IssueInvoiceInput = z.infer<typeof issueInvoiceInput>;
 
 export type InvoiceLine = {
   description: string;
   amountCents: number;
+  sourceId?: string;
+  sourceMinutes?: number;
+  loggedMinutes?: number;
   minutes?: number;
   rateCents?: number;
+  kind?: 'advance';
 };
+
+const creditInput = z.object({
+  invoiceId: z.uuid(),
+  revision: z.union([z.literal(''), z.uuid()]),
+  amountCents: invoiceCents,
+  requestId: z.uuid(),
+  confirmed: z.literal(true),
+});
+export const applyAdvanceInput = creditInput.extend({ advanceId: z.uuid() });
+export const refundAdvanceInput = creditInput.extend({
+  reference: z.string().trim().min(1).max(300),
+});
+
+type CreditEvent = {
+  requestId: string;
+  amountCents: number;
+  at: string;
+  actor: string;
+};
+
+export type AdvanceApplication = CreditEvent & { advanceId: string };
+export type AdvanceRefund = CreditEvent & { reference: string };
 
 export type Invoice = {
   id: string;
@@ -185,16 +234,48 @@ export type Invoice = {
   gstCents: number;
   qstCents: number;
   totalCents: number;
+  issuedBy?: string;
+  customerId?: string;
+  advanceCents?: number;
+  advanceApplications?: AdvanceApplication[];
+  advanceRefunds?: AdvanceRefund[];
+  balanceHistory?: { at: string; actor: string; balanceCents: number }[];
   delivery?: InvoiceDelivery;
   documentRevision?: string;
-  edits?: { at: string; details: z.infer<typeof invoiceDocumentFields> }[];
+  edits?: {
+    at: string;
+    actor?: string;
+    details: z.infer<typeof invoiceDocumentFields>;
+  }[];
   voidedAt?: string;
+  voidedBy?: string;
   emailReceipts?: InvoiceEmailReceipt[];
   input: Omit<IssueInvoiceInput, 'language' | 'recipientEmail'> & {
     language?: InvoiceLanguage;
     recipientEmail?: string;
   };
 };
+
+export function invoiceCreditCents(invoice: Invoice) {
+  return (invoice.advanceApplications ?? []).reduce(
+    (sum, item) => sum + item.amountCents,
+    0,
+  );
+}
+
+export function invoiceCollectibleCents(invoice: Invoice) {
+  return invoice.totalCents - invoiceCreditCents(invoice);
+}
+
+export function invoiceBalanceCents(invoice: Invoice) {
+  return invoice.delivery?.balanceCents ?? invoiceCollectibleCents(invoice);
+}
+
+export function cadInputToCents(value: string) {
+  if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(value.trim())) return NaN;
+  const [dollars, cents = ''] = value.trim().split('.');
+  return Number(dollars) * 100 + Number(cents.padEnd(2, '0'));
+}
 
 export function invoiceAmounts(
   subtotalCents: number,
@@ -244,6 +325,10 @@ export const invoiceEmailInput = z.object({
   requestId: z.uuid(),
 });
 
+export const confirmedInvoiceEmailInput = invoiceEmailInput.extend({
+  confirmedRecipient: z.email().max(254),
+});
+
 export type InvoiceDelivery = {
   revision: string;
   publicKey: string | null;
@@ -257,7 +342,7 @@ export const invoiceDocumentFields = z.object({
   customerAddress: z.string().trim().max(400),
   servicePeriod: z.string().trim().max(180),
   paymentInstructions: z.string().trim().min(1).max(600),
-  lineDescriptions: z.array(z.string().trim().min(1).max(600)).min(1).max(300),
+  lineDescriptions: z.array(z.string().trim().min(1).max(600)).min(1).max(301),
 });
 
 export const invoiceDocumentRevision = z.object({

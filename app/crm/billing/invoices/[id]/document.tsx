@@ -1,4 +1,9 @@
-import { invoiceDetails, type Invoice } from '@/lib/crm/billing-model';
+import {
+  invoiceCollectibleCents,
+  invoiceCreditCents,
+  invoiceDetails,
+  type Invoice,
+} from '@/lib/crm/billing-model';
 import PrintInvoice from './print';
 import { invoiceCopy } from './copy';
 
@@ -117,6 +122,24 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
               {money(invoice.totalCents)} {profile.currency}
             </dd>
           </div>
+          {invoiceCreditCents(invoice) > 0 && (
+            <>
+              <div>
+                <dt>
+                  {language === 'fr'
+                    ? 'Crédit d’avance appliqué'
+                    : 'Advance credit applied'}
+                </dt>
+                <dd>{money(-invoiceCreditCents(invoice))}</dd>
+              </div>
+              <div>
+                <dt>{language === 'fr' ? 'Total après crédit' : 'Total after credit'}</dt>
+                <dd>
+                  {money(invoiceCollectibleCents(invoice))} {profile.currency}
+                </dd>
+              </div>
+            </>
+          )}
         </dl>
         <section>
           <h2>{copy.payment}</h2>

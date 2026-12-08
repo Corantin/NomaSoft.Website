@@ -3,16 +3,27 @@ import { z } from 'zod/v4';
 import { issuer } from '@/lib/mcp/oauth';
 import { canManageBilling } from '@/lib/crm/identity';
 import {
+  applyAdvanceInput,
+  confirmedInvoiceEmailInput,
+  confirmedInvoiceInput,
   editInvoiceInput,
+  invoiceDetails,
+  previewInvoiceInput,
+  refundAdvanceInput,
   invoiceDocumentRevision,
   invoiceDeliveryInput,
-  invoiceEmailInput,
   issuerId,
-  issueInvoiceInput,
   saveIssuerInput,
 } from '@/lib/crm/billing-model';
 import {
   BillingError,
+  applyAdvance,
+  invoiceDeliveryView,
+  listAdvances,
+  listInvoices,
+  listIssuers,
+  previewInvoice,
+  refundAdvance,
   getBillingOverview,
   getInvoice,
   editInvoice,
@@ -90,7 +101,174 @@ async function billingResult(operation: () => Promise<unknown>) {
   }
 }
 
+const invoiceId = z.object({ invoiceId: z.uuid() });
+const pagination = {
+  offset: z.number().int().min(0).default(0),
+  limit: z.number().int().min(1).max(100).default(50),
+};
+const billingFilters = z.object({
+  project: z.uuid().optional(),
+  issuer: issuerId.optional(),
+  ...pagination,
+});
+
+function page<T>(items: T[], { offset, limit }: { offset: number; limit: number }) {
+  return {
+    items: items.slice(offset, offset + limit),
+    total: items.length,
+    nextOffset: offset + limit < items.length ? offset + limit : null,
+  };
+}
+
+function documentUrl(id: string) {
+  return issuer + '/crm/billing/invoices/' + id;
+}
+
+function invoiceResult(invoice: NonNullable<Awaited<ReturnType<typeof getInvoice>>>) {
+  return {
+    ...invoice,
+    details: invoiceDetails(invoice),
+    delivery: invoiceDeliveryView(invoice),
+    documentUrl: documentUrl(invoice.id),
+  };
+}
+
+async function requiredInvoice(actor: string, id: string) {
+  const invoice = await getInvoice(actor, id);
+  if (!invoice) throw new BillingError('Invoice not found.', 404);
+  return invoice;
+}
+
+const getIssuerTool = tool(
+  'crm_get_issuer_settings',
+  'Read a configured issuer profile and its current revision.',
+  z.object({ issuer: issuerId }),
+  true,
+  ({ issuer }, actor) => billingResult(() => getIssuerSettings(actor, issuer)),
+  canManageBilling,
+);
+const saveIssuerTool = tool(
+  'crm_save_issuer_settings',
+  'Save an issuer profile using its current revision. Use an empty revision only for a new profile.',
+  saveIssuerInput,
+  false,
+  (input, actor) => billingResult(() => saveIssuerSettings(actor, input)),
+  canManageBilling,
+);
+const getDeliveryTool = tool(
+  'crm_get_invoice_delivery',
+  'Read the balance, credit, payment status, checkout and customer link. Treat customer links as private.',
+  invoiceId,
+  true,
+  ({ invoiceId }, actor) => billingResult(() => getInvoiceDelivery(actor, invoiceId)),
+  canManageBilling,
+);
+function legacyTool<T extends { definition: { name: string } }>(entry: T, name: string) {
+  return { ...entry, definition: { ...entry.definition, name } };
+}
+
 export const crmTools = [
+  getIssuerTool,
+  saveIssuerTool,
+  getDeliveryTool,
+  legacyTool(getIssuerTool, 'crm_invoice_issuer'),
+  legacyTool(saveIssuerTool, 'crm_save_invoice_issuer'),
+  legacyTool(getDeliveryTool, 'crm_invoice_delivery'),
+  tool(
+    'crm_list_issuers',
+    'List issuer profiles and revisions.',
+    z.object({}),
+    true,
+    (_args, actor) => billingResult(() => listIssuers(actor)),
+    canManageBilling,
+  ),
+  tool(
+    'crm_list_invoices',
+    'List issued and void invoices with balances and document URLs. Filter by project, issuer or payment status.',
+    billingFilters.extend({
+      status: z.enum(['unpaid', 'partial', 'settled', 'void']).optional(),
+    }),
+    true,
+    (args, actor) =>
+      billingResult(async () =>
+        page(
+          (await listInvoices(actor, args)).map((invoice) => ({
+            ...invoice,
+            documentUrl: documentUrl(invoice.id),
+          })),
+          args,
+        ),
+      ),
+    canManageBilling,
+  ),
+  tool(
+    'crm_get_invoice',
+    'Read an issued invoice, its original source links, current details, credits and payment status.',
+    invoiceId,
+    true,
+    ({ invoiceId }, actor) =>
+      billingResult(async () => invoiceResult(await requiredInvoice(actor, invoiceId))),
+    canManageBilling,
+  ),
+  tool(
+    'crm_get_invoice_document',
+    'Get the stable, authenticated printable document URL. Use the document’s print action to save as PDF.',
+    invoiceId,
+    true,
+    ({ invoiceId }, actor) =>
+      billingResult(async () => {
+        const invoice = await requiredInvoice(actor, invoiceId);
+        return {
+          id: invoice.id,
+          number: invoice.number,
+          documentUrl: documentUrl(invoice.id),
+        };
+      }),
+    canManageBilling,
+  ),
+  tool(
+    'crm_list_billable_items',
+    'List available time entries or installments. Override an hourly item by supplying its ID and billed minutes in the preview.',
+    project.extend(pagination),
+    true,
+    (args, actor) =>
+      billingResult(async () => page(await getInvoiceSources(actor, args.project), args)),
+    canManageBilling,
+  ),
+  tool(
+    'crm_list_advances',
+    'List advance invoices, settled credit, applications, refunds and remaining credit by project or issuer.',
+    billingFilters.extend({ invoiceId: z.uuid().optional() }),
+    true,
+    (args, actor) =>
+      billingResult(async () => page(await listAdvances(actor, args), args)),
+    canManageBilling,
+  ),
+  tool(
+    'crm_apply_advance',
+    'Apply paid advance credit to an issued invoice for the same customer, project, and issuer. Use the current target delivery revision and reuse the request UUID on retry. Confirm the amount with the user first.',
+    applyAdvanceInput,
+    false,
+    (input, actor) =>
+      billingResult(async () => invoiceResult(await applyAdvance(actor, input))),
+    canManageBilling,
+  ),
+  tool(
+    'crm_refund_advance',
+    'Record an already-completed refund against unused advance credit. Supply its payment reference, current delivery revision and a request UUID. Confirm with the user first.',
+    refundAdvanceInput,
+    false,
+    (input, actor) => billingResult(() => refundAdvance(actor, input)),
+    canManageBilling,
+  ),
+  tool(
+    'crm_preview_invoice',
+    'Calculate and review the invoice without issuing. Amounts are in CAD cents. Override time in minutes and optionally add a custom advance line. Use the returned input, preview revision and subtotal on confirmation.',
+    previewInvoiceInput,
+    true,
+    (input, actor) => billingResult(() => previewInvoice(actor, input)),
+    canManageBilling,
+  ),
   tool(
     'crm_edit_invoice',
     'Revise an issued invoice’s descriptive details while preserving its number, amounts, dates and original issuance record.',
@@ -109,14 +287,6 @@ export const crmTools = [
   ),
 
   tool(
-    'crm_invoice_delivery',
-    'Read the customer link, confirmed balance and payment request for an issued invoice. Treat customer links as private.',
-    z.object({ invoiceId: z.uuid() }),
-    true,
-    ({ invoiceId }, actor) => billingResult(() => getInvoiceDelivery(actor, invoiceId)),
-    canManageBilling,
-  ),
-  tool(
     'crm_save_invoice_delivery',
     'Enable, update or disable the customer link for an issued invoice. Confirm the balance in CAD cents. An optional Interac or VoPay checkout must match that balance.',
     invoiceDeliveryInput,
@@ -127,28 +297,19 @@ export const crmTools = [
   tool(
     'crm_send_invoice_email',
     'Email an issued invoice with its NomaSoft customer link. Send only when the user authorizes this invoice and recipient. Reuse the request UUID on retry.',
-    invoiceEmailInput,
+    confirmedInvoiceEmailInput,
     false,
-    (input, actor) => billingResult(() => sendInvoiceEmail(actor, input)),
+    (input, actor) =>
+      billingResult(() => {
+        if (input.recipient !== input.confirmedRecipient)
+          throw new BillingError(
+            'The confirmed recipient must match the invoice email recipient.',
+          );
+        return sendInvoiceEmail(actor, input);
+      }),
     canManageBilling,
   ),
 
-  tool(
-    'crm_invoice_issuer',
-    'Read a configured issuer profile and its current revision.',
-    z.object({ issuer: issuerId }),
-    true,
-    ({ issuer }, actor) => billingResult(() => getIssuerSettings(actor, issuer)),
-    canManageBilling,
-  ),
-  tool(
-    'crm_save_invoice_issuer',
-    'Save an issuer profile using its current revision. Use an empty revision only for a new profile.',
-    saveIssuerInput,
-    false,
-    (input, actor) => billingResult(() => saveIssuerSettings(actor, input)),
-    canManageBilling,
-  ),
   tool(
     'crm_billing_overview',
     'Read eligible invoice projects and issued invoice summaries.',
@@ -167,10 +328,11 @@ export const crmTools = [
   ),
   tool(
     'crm_issue_invoice',
-    'Issue an invoice from a selected issuer and reviewed work items. Set language to fr or en (French is the default). Optionally save a recipientEmail for later sending. Only issue after the user has confirmed the invoice. Reuse the request UUID on retry.',
-    issueInvoiceInput,
+    'Issue an invoice from a selected issuer and reviewed work items. Set language to fr or en (French is the default). Optionally save a recipientEmail for later sending. Only issue after the user has confirmed the invoice. Reuse the request UUID on retry and provide the reviewed preview revision.',
+    confirmedInvoiceInput,
     false,
-    (input, actor) => billingResult(() => issueInvoice(actor, input)),
+    (input, actor) =>
+      billingResult(async () => invoiceResult(await issueInvoice(actor, input))),
     canManageBilling,
   ),
   tool(

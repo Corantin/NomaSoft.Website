@@ -5,6 +5,9 @@ import { billingSession } from '@/lib/crm/billing-session';
 import { issuerId, type IssuerId } from '@/lib/crm/billing-model';
 import {
   BillingError,
+  applyAdvance,
+  previewInvoice,
+  refundAdvance,
   editInvoice,
   voidInvoice,
   getInvoiceSources,
@@ -61,4 +64,16 @@ export async function saveInvoiceEdits(input: unknown) {
 
 export async function cancelInvoice(input: unknown) {
   return run((actor) => voidInvoice(actor, input));
+}
+
+export async function reviewInvoice(input: unknown) {
+  return run((actor) => previewInvoice(actor, input));
+}
+
+export async function applyInvoiceCredit(input: unknown) {
+  return run((actor) => applyAdvance(actor, input));
+}
+
+export async function recordAdvanceRefund(input: unknown) {
+  return run((actor) => refundAdvance(actor, input));
 }

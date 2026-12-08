@@ -55,8 +55,19 @@ export async function POST(req: Request) {
       if (!tool?.availableTo(actor)) return error(-32602, 'Unknown CRM tool');
       try {
         const response = await tool.call(body.params.arguments ?? {}, actor);
+        const text = await response.text();
+        const structuredContent =
+          response.ok &&
+          response.headers.get('content-type')?.includes('application/json')
+            ? JSON.parse(text)
+            : null;
         return result({
-          content: [{ type: 'text', text: await response.text() }],
+          content: [{ type: 'text', text }],
+          ...(structuredContent &&
+          typeof structuredContent === 'object' &&
+          !Array.isArray(structuredContent)
+            ? { structuredContent }
+            : {}),
           isError: !response.ok,
         });
       } catch (e) {

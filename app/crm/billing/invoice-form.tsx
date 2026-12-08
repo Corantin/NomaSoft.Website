@@ -5,11 +5,12 @@ import { ArrowLeft, ArrowRight, ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { formatDuration } from '@/lib/crm/model';
 import {
+  cadInputToCents,
   invoiceAmounts,
   invoiceIssueDate,
   invoiceIssuerProblem,
   invoiceTaxOptions,
-  issueInvoiceInput,
+  previewInvoiceInput,
   issuerIds,
   issuerLabels,
   taxLabels,
@@ -18,9 +19,10 @@ import {
   type IssuerId,
   type IssuerSettings,
 } from '@/lib/crm/billing-model';
-import { createInvoice, loadIssuer, loadSources } from './actions';
+import { createInvoice, loadIssuer, loadSources, reviewInvoice } from './actions';
 
 type Source = NonNullable<Awaited<ReturnType<typeof loadSources>>['data']>[number];
+type Preview = NonNullable<Awaited<ReturnType<typeof reviewInvoice>>['data']>;
 
 function InvoiceTotals({
   subtotal,
@@ -77,18 +79,37 @@ export default function InvoiceForm({
   const [project, setProject] = useState(initialProject);
   const [sources, setSources] = useState<Source[]>();
   const [selected, setSelected] = useState<string[]>([]);
+  const [quantities, setQuantities] = useState<Record<string, string>>({});
+  const [includeAdvance, setIncludeAdvance] = useState(false);
+  const [advanceAmount, setAdvanceAmount] = useState('');
   const [tax, setTax] = useState<IssueInvoiceInput['taxTreatment'] | ''>('');
   const [issuerError, setIssuerError] = useState('');
   const [sourceError, setSourceError] = useState('');
   const [error, setError] = useState('');
-  const [review, setReview] = useState<IssueInvoiceInput>();
+  const [review, setReview] = useState<Preview>();
+  const [uncertain, setUncertain] = useState(false);
   const [busy, setBusy] = useState(false);
   const requestId = useRef('');
   const reviewTitle = useRef<HTMLHeadingElement>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
   const selectedProject = projects.find(({ id }) => id === project);
-  const selectedItems = sources?.filter((source) => selected.includes(source.id)) ?? [];
-  const subtotal = selectedItems.reduce((sum, source) => sum + source.amountCents, 0);
+  const selectedIds = new Set(selected);
+  const selectedItems = sources?.filter((source) => selectedIds.has(source.id)) ?? [];
+  const overrides = selectedItems.flatMap(({ id }) =>
+    quantities[id] ? [{ sourceId: id, minutes: Number(quantities[id]) }] : [],
+  );
+  const advanceCents = includeAdvance ? cadInputToCents(advanceAmount) : 0;
+  const subtotal = selectedItems.reduce(
+    (sum, source) => {
+      const minutes = Number(quantities[source.id]);
+      const amount =
+        minutes > 0 && source.rateCents !== undefined
+          ? Math.round((minutes * source.rateCents) / 60)
+          : source.amountCents;
+      return sum + amount;
+    },
+    Number.isNaN(advanceCents) ? 0 : advanceCents,
+  );
   const issuerProblem =
     issuer &&
     settings &&
@@ -136,10 +157,11 @@ export default function InvoiceForm({
     else if (requestId.current) reviewButton.current?.focus();
   }, [review]);
 
-  function startReview(event: FormEvent<HTMLFormElement>) {
+  async function startReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (
       review ||
+      busy ||
       !issuer ||
       !settings?.revision ||
       issuerProblem ||
@@ -147,21 +169,22 @@ export default function InvoiceForm({
       !taxOptions.includes(tax)
     )
       return;
-    if (!selected.length) {
-      setError('Select at least one billable item to continue.');
+    if (!selected.length && !includeAdvance) {
+      setError('Select billable work or add an advance line.');
       return;
     }
     const values = new FormData(event.currentTarget);
-    requestId.current ||= crypto.randomUUID();
-    const draft = issueInvoiceInput.safeParse({
-      requestId: requestId.current,
+    const draft = previewInvoiceInput.safeParse({
       issuer,
       issuerRevision: settings.revision,
       language,
       project,
       taxTreatment: tax,
       sources: selected,
-      expectedSubtotalCents: subtotal,
+      overrides: overrides.length ? overrides : undefined,
+      advance: includeAdvance
+        ? { amountCents: advanceCents, description: values.get('advanceDescription') }
+        : undefined,
       customerName: values.get('customerName'),
       recipientEmail: values.get('recipientEmail'),
       customerAddress: values.get('customerAddress'),
@@ -176,12 +199,27 @@ export default function InvoiceForm({
             ? 'Enter a valid recipient email address or leave it blank.'
             : field === 'sources'
               ? 'Select up to 300 billable items per invoice.'
-              : 'Check the invoice details before continuing.',
+              : field === 'advance'
+                ? 'Enter a description and a positive advance amount with up to two decimal places.'
+                : 'Check the invoice details before continuing.',
       );
       return;
     }
     setError('');
-    setReview(draft.data);
+    setBusy(true);
+    try {
+      const result = await reviewInvoice(draft.data);
+      if (result.data) {
+        requestId.current = crypto.randomUUID();
+        setReview(result.data);
+      } else {
+        setError(result.error);
+      }
+    } catch {
+      setError('Could not preview the invoice. Try again.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function issue() {
@@ -189,23 +227,33 @@ export default function InvoiceForm({
     setBusy(true);
     setError('');
     try {
-      const result = await createInvoice(review);
+      const result = await createInvoice({
+        ...review.input,
+        previewRevision: review.previewRevision,
+        expectedSubtotalCents: review.subtotalCents,
+        requestId: requestId.current,
+      });
       if (result.data) {
         window.location.assign(`/crm/billing/invoices/${result.data.id}`);
         return;
       }
+      setUncertain(result.error === 'Billing could not be reached. Try again.');
       setError(result.error);
     } catch {
+      setUncertain(true);
       setError('Issuance could not be confirmed. Retry the same invoice.');
     }
     setBusy(false);
   }
 
   const money = (cents: number) =>
-    new Intl.NumberFormat(review?.language === 'fr' ? 'fr-CA' : 'en-CA', {
-      style: 'currency',
-      currency: settings?.profile.currency ?? 'CAD',
-    }).format(cents / 100);
+    new Intl.NumberFormat(
+      (review?.input.language ?? language) === 'fr' ? 'fr-CA' : 'en-CA',
+      {
+        style: 'currency',
+        currency: settings?.profile.currency ?? 'CAD',
+      },
+    ).format(cents / 100);
 
   return (
     <section className="crm-invoice-builder" aria-label="Create an invoice">
@@ -219,7 +267,7 @@ export default function InvoiceForm({
       </ol>
 
       <form className="crm-invoice-draft" hidden={!!review} onSubmit={startReview}>
-        <div className="crm-invoice-draft-grid">
+        <fieldset className="crm-invoice-draft-grid crm-invoice-inputs" disabled={busy}>
           <fieldset className="crm-invoice-card">
             <legend>Invoice details</legend>
             <label className="crm-field">
@@ -229,6 +277,9 @@ export default function InvoiceForm({
                 required
                 onChange={(event) => {
                   setSelected([]);
+                  setQuantities({});
+                  setIncludeAdvance(false);
+                  setAdvanceAmount('');
                   setSources(undefined);
                   setSourceError('');
                   setError('');
@@ -386,70 +437,135 @@ export default function InvoiceForm({
                   </p>
                   <div className="crm-invoice-item-list">
                     {sources.map((source) => {
-                      const checked = selected.includes(source.id);
+                      const checked = selectedIds.has(source.id);
                       return (
-                        <label className="crm-billing-source" key={source.id}>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            disabled={!checked && selected.length >= 300}
-                            onChange={(event) => {
-                              setSelected(
-                                event.target.checked
-                                  ? [...selected, source.id]
-                                  : selected.filter((id) => id !== source.id),
-                              );
-                              setError('');
-                            }}
-                          />
-                          <span>
-                            {source.selectionLabel}
-                            {'minutes' in source &&
-                              typeof source.minutes === 'number' && (
-                                <small>{formatDuration(source.minutes)}</small>
-                              )}
-                          </span>
-                          <strong>{money(source.amountCents)}</strong>
-                        </label>
+                        <div key={source.id}>
+                          <label className="crm-billing-source">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={!checked && selected.length >= 300}
+                              onChange={(event) => {
+                                setSelected(
+                                  event.target.checked
+                                    ? [...selected, source.id]
+                                    : selected.filter((id) => id !== source.id),
+                                );
+                                setError('');
+                              }}
+                            />
+                            <span>
+                              {source.selectionLabel}
+                              {'minutes' in source &&
+                                typeof source.minutes === 'number' && (
+                                  <small>{formatDuration(source.minutes)}</small>
+                                )}
+                            </span>
+                            <strong>{money(source.amountCents)}</strong>
+                          </label>
+                          {checked && source.minutes !== undefined && (
+                            <label className="crm-field crm-invoice-quantity">
+                              <span>
+                                Billed minutes <small>Optional override</small>
+                              </span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={100000}
+                                step={1}
+                                placeholder={String(source.minutes)}
+                                value={quantities[source.id] ?? ''}
+                                aria-label={`Billed minutes for ${source.selectionLabel}`}
+                                onChange={(event) =>
+                                  setQuantities({
+                                    ...quantities,
+                                    [source.id]: event.target.value,
+                                  })
+                                }
+                              />
+                            </label>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
                   {selected.length >= 300 && (
                     <p className="crm-invoice-hint">300-item limit reached.</p>
                   )}
-                  <label className="crm-field crm-invoice-tax">
-                    <span>Tax treatment</span>
-                    <select
-                      value={tax}
+                </>
+              )}
+              {selectedItems.some(({ minutes }) => minutes !== undefined) && (
+                <p className="crm-invoice-hint">
+                  An override changes billed minutes only. The selected entry is fully
+                  accounted for by this invoice.
+                </p>
+              )}
+              <label className="crm-invoice-advance-toggle">
+                <input
+                  type="checkbox"
+                  checked={includeAdvance}
+                  onChange={(event) => setIncludeAdvance(event.target.checked)}
+                />
+                Add an advance line
+              </label>
+              {includeAdvance && (
+                <>
+                  <label className="crm-field">
+                    <span>Advance description</span>
+                    <input name="advanceDescription" required maxLength={600} />
+                  </label>
+                  <label className="crm-field">
+                    <span>Advance amount before tax (CAD)</span>
+                    <input
                       required
-                      disabled={!settings || !!issuerProblem}
-                      onChange={(event) => setTax(event.target.value as typeof tax)}
-                    >
-                      <option value="">Choose the applicable treatment</option>
-                      {taxOptions.map((id) => (
-                        <option key={id} value={id}>
-                          {taxLabels[id]}
-                        </option>
-                      ))}
-                    </select>
+                      inputMode="decimal"
+                      type="number"
+                      min="0.01"
+                      max="100000000"
+                      step="0.01"
+                      value={advanceAmount}
+                      onChange={(event) => setAdvanceAmount(event.target.value)}
+                    />
                   </label>
                 </>
               )}
+              <label className="crm-field crm-invoice-tax">
+                <span>Tax treatment</span>
+                <select
+                  value={tax}
+                  required
+                  disabled={!settings || !!issuerProblem}
+                  onChange={(event) => setTax(event.target.value as typeof tax)}
+                >
+                  <option value="">Choose the applicable treatment</option>
+                  {taxOptions.map((id) => (
+                    <option key={id} value={id}>
+                      {taxLabels[id]}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </fieldset>
           )}
-        </div>
+        </fieldset>
         {selectedProject && (
           <div className="crm-invoice-draft-footer">
-            {!!selected.length && (
+            {(selected.length > 0 || includeAdvance) && (
               <InvoiceTotals subtotal={subtotal} tax={tax} money={money} />
             )}
             <div className="crm-billing-actions crm-invoice-actions">
               <button
                 ref={reviewButton}
                 className="crm-primary"
-                disabled={!settings?.revision || !!issuerProblem || !sources?.length}
+                disabled={
+                  busy ||
+                  !settings?.revision ||
+                  !!issuerProblem ||
+                  (!sources?.length && !includeAdvance)
+                }
               >
-                Review invoice <ArrowRight size={16} aria-hidden="true" />
+                {busy ? 'Calculating…' : 'Review invoice'}{' '}
+                <ArrowRight size={16} aria-hidden="true" />
               </button>
               {error && !review && <p role="alert">{error}</p>}
             </div>
@@ -477,25 +593,27 @@ export default function InvoiceForm({
             <div>
               <dt>Bill to</dt>
               <dd>
-                {review.customerName}
-                {review.customerAddress && <small>{review.customerAddress}</small>}
+                {review.input.customerName}
+                {review.input.customerAddress && (
+                  <small>{review.input.customerAddress}</small>
+                )}
               </dd>
             </div>
-            {review.recipientEmail && (
+            {review.input.recipientEmail && (
               <div>
                 <dt>Send to email</dt>
-                <dd>{review.recipientEmail}</dd>
+                <dd>{review.input.recipientEmail}</dd>
               </div>
             )}
-            {review.servicePeriod && (
+            {review.input.servicePeriod && (
               <div>
                 <dt>Service period or milestone</dt>
-                <dd>{review.servicePeriod}</dd>
+                <dd>{review.input.servicePeriod}</dd>
               </div>
             )}
             <div>
               <dt>Invoice language</dt>
-              <dd>{review.language === 'fr' ? 'Français' : 'English'}</dd>
+              <dd>{review.input.language === 'fr' ? 'Français' : 'English'}</dd>
             </div>
             <div>
               <dt>Payment terms</dt>
@@ -507,28 +625,36 @@ export default function InvoiceForm({
             </div>
             <div>
               <dt>Tax treatment</dt>
-              <dd>{taxLabels[review.taxTreatment]}</dd>
+              <dd>{taxLabels[review.input.taxTreatment]}</dd>
             </div>
           </dl>
           <h3>Selected items</h3>
           <ul className="crm-invoice-item-list">
-            {selectedItems.map((source) => (
-              <li className="crm-invoice-review-item" key={source.id}>
-                <span>{source.selectionLabel}</span>
-                <strong>{money(source.amountCents)}</strong>
+            {review.lines.map((line) => (
+              <li
+                className="crm-invoice-review-item"
+                key={line.sourceId ? 'source-' + line.sourceId : 'advance'}
+              >
+                <span>
+                  {line.description}
+                  {line.minutes !== undefined && (
+                    <small>{formatDuration(line.minutes)}</small>
+                  )}
+                </span>
+                <strong>{money(line.amountCents)}</strong>
               </li>
             ))}
           </ul>
           <InvoiceTotals
-            subtotal={review.expectedSubtotalCents}
-            tax={review.taxTreatment}
+            subtotal={review.subtotalCents}
+            tax={review.input.taxTreatment}
             money={money}
           />
           <div className="crm-invoice-review-footer">
             <button
               className="crm-secondary"
               type="button"
-              disabled={busy}
+              disabled={busy || uncertain}
               onClick={() => {
                 setReview(undefined);
                 setError('');

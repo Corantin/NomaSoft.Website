@@ -2,13 +2,15 @@
 
 import { ArrowUpRight, Check, Link2, Mail } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import type { InvoiceEmailReceipt } from '@/lib/crm/billing-model';
+import { useRouter } from 'next/navigation';
+import { cadInputToCents, type InvoiceEmailReceipt } from '@/lib/crm/billing-model';
 import { emailInvoice, saveDelivery } from '../../actions';
 
 type Delivery = {
   revision: string;
   customerUrl: string | null;
-  balanceCents: number | null;
+  balanceCents: number;
+  collectibleCents: number;
   interacUrl: string;
   emailReceipts: InvoiceEmailReceipt[];
 };
@@ -32,10 +34,9 @@ export default function DeliveryForm({
   initial: Delivery;
   initialRecipient: string;
 }) {
+  const router = useRouter();
   const [saved, setSaved] = useState(initial);
-  const [balance, setBalance] = useState(
-    initial.balanceCents === null ? '' : (initial.balanceCents / 100).toFixed(2),
-  );
+  const [balance, setBalance] = useState((initial.balanceCents / 100).toFixed(2));
   const [interacUrl, setInteracUrl] = useState(initial.interacUrl);
   const [lastEmail, setLastEmail] = useState(() =>
     initial.emailReceipts.reduce<
@@ -48,37 +49,40 @@ export default function DeliveryForm({
   );
   const [recipient, setRecipient] = useState(lastEmail?.recipient ?? initialRecipient);
   const [requestId, setRequestId] = useState('');
-  const [busy, setBusy] = useState<'save' | 'disable' | 'send' | null>(null);
+  const [busy, setBusy] = useState<'save' | 'balance' | 'disable' | 'send' | null>(null);
   const [notice, setNotice] = useState<{ message: string; error: boolean }>();
-  const balanceCents = Math.round(Number(balance) * 100);
+  const balanceCents = cadInputToCents(balance);
   const dirty =
     balance === '' ||
     balanceCents !== saved.balanceCents ||
     interacUrl.trim() !== saved.interacUrl;
 
-  async function update(enabled: boolean) {
+  async function update(mode: 'save' | 'balance' | 'disable') {
     if (busy) return;
     setNotice(undefined);
-    setBusy(enabled ? 'save' : 'disable');
+    setBusy(mode);
+    const enabled = mode === 'save' || (mode === 'balance' && !!saved.customerUrl);
     try {
       const result = await saveDelivery({
         invoiceId,
         revision: saved.revision,
         enabled,
-        balanceCents: enabled ? balanceCents : saved.balanceCents,
+        balanceCents: mode === 'disable' ? saved.balanceCents : balanceCents,
         interacUrl: enabled ? interacUrl.trim() : '',
       });
       if (result.data) {
         setSaved(result.data);
         setInteracUrl(result.data.interacUrl);
-        setBalance(
-          result.data.balanceCents === null
-            ? ''
-            : (result.data.balanceCents / 100).toFixed(2),
-        );
+        setBalance((result.data.balanceCents / 100).toFixed(2));
+        if (result.data.balanceCents !== saved.balanceCents) router.refresh();
         setRequestId('');
         setNotice({
-          message: enabled ? 'Customer link saved.' : 'Customer link disabled.',
+          message:
+            mode === 'balance'
+              ? 'Payment balance recorded.'
+              : enabled
+                ? 'Customer link saved.'
+                : 'Customer link disabled.',
           error: false,
         });
       } else setNotice({ message: result.error, error: true });
@@ -138,7 +142,7 @@ export default function DeliveryForm({
           aria-labelledby="payment-page-title"
           onSubmit={(event) => {
             event.preventDefault();
-            void update(true);
+            void update('save');
           }}
         >
           <h3 id="payment-page-title">
@@ -150,6 +154,7 @@ export default function DeliveryForm({
             <input
               type="number"
               min="0"
+              max={saved.collectibleCents / 100}
               step=".01"
               required
               disabled={!!busy}
@@ -183,6 +188,20 @@ export default function DeliveryForm({
                   ? 'Save changes'
                   : 'Create customer link'}
             </button>
+            {!saved.customerUrl && (
+              <button
+                type="button"
+                className="crm-secondary"
+                disabled={
+                  !!busy ||
+                  !Number.isFinite(balanceCents) ||
+                  balanceCents === saved.balanceCents
+                }
+                onClick={() => void update('balance')}
+              >
+                {busy === 'balance' ? 'Saving…' : 'Record balance'}
+              </button>
+            )}
             {saved.customerUrl && (
               <a
                 className="crm-link"
@@ -199,7 +218,7 @@ export default function DeliveryForm({
               type="button"
               className="crm-disable-customer-link"
               disabled={!!busy}
-              onClick={() => void update(false)}
+              onClick={() => void update('disable')}
             >
               {busy === 'disable' ? 'Disabling…' : 'Disable customer link'}
             </button>

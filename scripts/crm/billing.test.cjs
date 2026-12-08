@@ -4,6 +4,7 @@ const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const ts = require('typescript');
 const { createElement } = require('react');
+const { randomUUID } = require('node:crypto');
 const { renderToStaticMarkup } = require('react-dom/server');
 
 function load(path, dependencies = {}) {
@@ -35,7 +36,12 @@ function fixture() {
     './redis-auth': {},
   });
   let raw = '';
-  const state = { entries: [{ id: 'work-1', engagementId: project, minutes: 1440 }] };
+  const state = {
+    entries: [{ id: 'work-1', engagementId: project, minutes: 1440 }],
+    engagements: [
+      { id: project, customerId: 'baba-legal', model: 'Hourly', hourlyRateCents: 7000 },
+    ],
+  };
   const billing = load('lib/crm/billing-store.ts', {
     'server-only': {},
     './billing-model': model,
@@ -46,7 +52,7 @@ function fixture() {
         customers: [],
         charges: [],
         payments: [],
-        engagements: [{ id: project, model: 'Hourly', hourlyRateCents: 7000 }],
+        engagements: state.engagements,
       }),
     },
     './hours': { readTrackedHours: async () => state.entries },
@@ -508,9 +514,36 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
     return response.json();
   }
   const name = 'crm_invoice_issuer';
-  assert.ok(
-    (await call(admin, 'tools/list')).result.tools.some((tool) => tool.name === name),
+  const billingTools = [
+    name,
+    'crm_list_issuers',
+    'crm_get_issuer_settings',
+    'crm_save_issuer_settings',
+    'crm_list_invoices',
+    'crm_get_invoice',
+    'crm_preview_invoice',
+    'crm_issue_invoice',
+    'crm_edit_invoice',
+    'crm_void_invoice',
+    'crm_get_invoice_document',
+    'crm_list_billable_items',
+    'crm_list_advances',
+    'crm_apply_advance',
+    'crm_refund_advance',
+    'crm_get_invoice_delivery',
+    'crm_save_invoice_delivery',
+    'crm_send_invoice_email',
+  ];
+  const adminTools = (await call(admin, 'tools/list')).result.tools.map(
+    (tool) => tool.name,
   );
+  const memberTools = (await call(nonAdmin, 'tools/list')).result.tools.map(
+    (tool) => tool.name,
+  );
+  for (const tool of billingTools) {
+    assert.ok(adminTools.includes(tool), tool);
+    assert.ok(!memberTools.includes(tool), tool);
+  }
   assert.ok(
     !(await call(nonAdmin, 'tools/list')).result.tools.some((tool) => tool.name === name),
   );
@@ -526,12 +559,216 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
   assert.equal(JSON.parse(response.result.content[0].text).profile.prefix, 'KM');
   const { revision } = await billing.saveIssuerSettings(admin, update);
   const recipientEmail = 'client@example.com';
+  const payload = {
+    ...issue,
+    issuerRevision: revision,
+    recipientEmail,
+    overrides: [{ sourceId: 'work-1', minutes: 1800 }],
+    advance: { description: 'Avance de services', amountCents: 790000 },
+  };
+  const denied = await call(admin, 'tools/call', {
+    name: 'crm_issue_invoice',
+    arguments: payload,
+  });
+  assert.equal(denied.result.isError, true);
+
+  const preview = await call(admin, 'tools/call', {
+    name: 'crm_preview_invoice',
+    arguments: payload,
+  });
+  const draft = preview.result.structuredContent;
+  assert.equal(draft.subtotalCents, 1000000);
+  assert.equal(draft.gstCents, 50000);
+  assert.equal(draft.qstCents, 99750);
+  assert.equal(draft.lines[0].loggedMinutes, 1440);
+  assert.equal(draft.lines[0].minutes, 1800);
+  assert.equal(draft.lines[0].amountCents, 210000);
+  assert.equal(draft.lines[1].amountCents, 790000);
+  assert.equal(await billing.getInvoice(admin, payload.requestId), null);
+
   const issued = await call(admin, 'tools/call', {
     name: 'crm_issue_invoice',
-    arguments: { ...issue, issuerRevision: revision, recipientEmail },
+    arguments: {
+      ...draft.input,
+      requestId: payload.requestId,
+      previewRevision: draft.previewRevision,
+      expectedSubtotalCents: draft.subtotalCents,
+      confirmed: true,
+    },
+  });
+  const invoice = issued.result.structuredContent;
+  assert.equal(invoice.input.recipientEmail, recipientEmail);
+  assert.equal(invoice.delivery.balanceCents, 1149750);
+  const document = await call(admin, 'tools/call', {
+    name: 'crm_get_invoice_document',
+    arguments: { invoiceId: invoice.id },
+  });
+  assert.equal(document.result.structuredContent.documentUrl, invoice.documentUrl);
+  const list = await call(admin, 'tools/call', {
+    name: 'crm_list_invoices',
+    arguments: { project, status: 'unpaid', limit: 1 },
+  });
+  assert.equal(list.result.structuredContent.items[0].id, invoice.id);
+  assert.equal(list.result.structuredContent.nextOffset, null);
+  const badEmail = await call(admin, 'tools/call', {
+    name: 'crm_send_invoice_email',
+    arguments: {
+      invoiceId: invoice.id,
+      revision,
+      requestId: randomUUID(),
+      recipient: recipientEmail,
+      confirmedRecipient: 'different@example.com',
+    },
+  });
+  assert.equal(badEmail.result.isError, true);
+  assert.match(badEmail.result.content[0].text, /confirmed recipient/i);
+});
+
+test('a preview detects changes to overridden source data and preserves the logged time', async () => {
+  const { billing, issue, update, state } = fixture();
+  const { revision } = await billing.saveIssuerSettings(admin, update);
+  const input = {
+    ...issue,
+    issuerRevision: revision,
+    overrides: [{ sourceId: 'work-1', minutes: 1200 }],
+  };
+  const draft = await billing.previewInvoice(admin, input);
+  const confirm = {
+    ...input,
+    previewRevision: draft.previewRevision,
+    expectedSubtotalCents: draft.subtotalCents,
+  };
+  state.entries[0].minutes = 1400;
+  await assert.rejects(billing.issueInvoice(admin, confirm), { status: 409 });
+  state.entries[0].minutes = 1440;
+  const invoice = await billing.issueInvoice(admin, confirm);
+  assert.equal(invoice.lines[0].minutes, 1200);
+  assert.equal(invoice.lines[0].sourceId, 'work-1');
+  assert.equal(state.entries[0].minutes, 1440);
+  assert.deepEqual(await billing.getInvoiceSources(admin, project), []);
+});
+
+test('paid advance credits cannot be overdrawn, are released on void, and support recorded refunds', async () => {
+  const { billing, model, issue, update, state } = fixture();
+  const { revision } = await billing.saveIssuerSettings(admin, update);
+  const earlier = await billing.issueInvoice(admin, {
+    ...issue,
+    issuerRevision: revision,
+    requestId: randomUUID(),
+  });
+  const advanceDraft = await billing.previewInvoice(admin, {
+    ...issue,
+    issuerRevision: revision,
+    sources: [],
+    advance: { description: 'Advance', amountCents: 100000 },
+  });
+  const advance = await billing.issueInvoice(admin, {
+    ...advanceDraft.input,
+    previewRevision: advanceDraft.previewRevision,
+    expectedSubtotalCents: advanceDraft.subtotalCents,
+    requestId: randomUUID(),
+  });
+
+  async function invoiceForSource(source, engagementId) {
+    state.entries.push({ id: source, engagementId, minutes: 1440 });
+    return billing.issueInvoice(admin, {
+      ...issue,
+      project: engagementId,
+      issuerRevision: revision,
+      sources: [source],
+      requestId: randomUUID(),
+    });
+  }
+  const otherProject = randomUUID();
+  state.engagements.push({ ...state.engagements[0], id: otherProject });
+  const other = await invoiceForSource('other-project', otherProject);
+  const first = await invoiceForSource('first-target', project);
+  const second = await invoiceForSource('second-target', project);
+  const apply = {
+    invoiceId: first.id,
+    advanceId: advance.id,
+    amountCents: 75000,
+    requestId: randomUUID(),
+    revision: '',
+    confirmed: true,
+  };
+  await assert.rejects(billing.applyAdvance(nonAdmin, apply), { status: 403 });
+  await assert.rejects(billing.applyAdvance(admin, apply), { status: 409 });
+  const paid = await billing.saveInvoiceDelivery(admin, {
+    invoiceId: advance.id,
+    revision: '',
+    enabled: false,
+    balanceCents: 0,
+    interacUrl: '',
   });
   assert.equal(
-    JSON.parse(issued.result.content[0].text).input.recipientEmail,
-    recipientEmail,
+    (await billing.listAdvances(admin))[0].availableCents,
+    model.invoiceAmounts(100000, 'quebec-standard').totalCents,
   );
+  await assert.rejects(billing.applyAdvance(admin, { ...apply, invoiceId: other.id }), {
+    status: 409,
+  });
+  await assert.rejects(billing.applyAdvance(admin, { ...apply, invoiceId: earlier.id }), {
+    status: 409,
+  });
+  const results = await Promise.allSettled([
+    billing.applyAdvance(admin, apply),
+    billing.applyAdvance(admin, {
+      ...apply,
+      invoiceId: second.id,
+      requestId: randomUUID(),
+    }),
+  ]);
+  assert.equal(results.filter(({ status }) => status === 'fulfilled').length, 1);
+  const [winner] = results.filter(({ status }) => status === 'fulfilled');
+  const applied = winner.value;
+  const delivery = await billing.getInvoiceDelivery(admin, applied.id);
+  assert.equal(delivery.creditCents, 75000);
+  assert.equal(delivery.balanceCents, applied.totalCents - 75000);
+  const replay = await billing.applyAdvance(admin, {
+    ...apply,
+    invoiceId: applied.id,
+    requestId: applied.advanceApplications[0].requestId,
+  });
+  assert.equal(replay.advanceApplications.length, 1);
+  const markup = renderToStaticMarkup(
+    createElement(invoiceDocument(model).default, { invoice: applied }),
+  );
+  assert.match(markup, /Crédit d’avance appliqué/);
+  await assert.rejects(
+    billing.voidInvoice(admin, { invoiceId: advance.id, revision: '' }),
+    { status: 409 },
+  );
+  await billing.voidInvoice(admin, {
+    invoiceId: applied.id,
+    revision: applied.documentRevision,
+  });
+  const restored = (await billing.listAdvances(admin))[0];
+  assert.equal(restored.availableCents, advance.totalCents);
+
+  const refund = {
+    invoiceId: advance.id,
+    revision: paid.revision,
+    requestId: randomUUID(),
+    amountCents: restored.availableCents,
+    confirmed: true,
+    reference: 'transfer-ref-1',
+  };
+  const refunded = await billing.refundAdvance(admin, refund);
+  assert.equal(refunded.availableCents, 0);
+  assert.deepEqual(await billing.refundAdvance(admin, refund), refunded);
+  await assert.rejects(
+    billing.refundAdvance(admin, {
+      ...refund,
+      requestId: randomUUID(),
+      revision: refunded.revision,
+    }),
+    { status: 409 },
+  );
+  const stored = await billing.getInvoice(admin, advance.id);
+  await billing.voidInvoice(admin, {
+    invoiceId: advance.id,
+    revision: stored.documentRevision,
+  });
+  assert.ok((await billing.listAdvances(admin))[0].voidedAt);
 });
