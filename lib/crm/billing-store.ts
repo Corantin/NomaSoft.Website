@@ -126,6 +126,7 @@ export async function getBillingOverview(actor: unknown) {
     invoices: [...records.invoices].reverse().map((invoice) => ({
       id: invoice.id,
       number: invoice.number,
+      projectId: invoice.input.project,
       issuedOn: invoice.issuedOn,
       customerName: invoiceDetails(invoice).customerName,
       totalCents: invoice.totalCents,
