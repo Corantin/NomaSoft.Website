@@ -30,6 +30,7 @@ import { CrmBrand } from './brand';
 import ProjectTasks from './project-tasks';
 import ProjectLinks from './project-links';
 import ProjectNotes from './project-notes';
+import ProjectInvoices from './project-invoices';
 import AgreementLedger from './agreement-ledger';
 import { supportsInvoice } from '@/lib/crm/billing-model';
 import {
@@ -1091,6 +1092,7 @@ export default function Workspace({ currentMember, billingAccess = false }: { cu
               onProgress={updateProgress}
             />
             <ProjectNotes key={'notes-' + selected.id} id={selected.id} />
+            {billingAccess && <ProjectInvoices key={'invoices-' + selected.id} projectId={selected.id} />}
             <h3>Contact</h3>
             <p>
               {client.contact || 'No contact assigned'}{' '}
