@@ -651,6 +651,14 @@ export default function InvoiceForm({
             money={money}
           />
           <div className="crm-invoice-review-footer">
+            <a
+              className="crm-secondary"
+              href={review.previewPath}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open printable draft
+            </a>
             <button
               className="crm-secondary"
               type="button"

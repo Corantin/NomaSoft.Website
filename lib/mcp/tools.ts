@@ -263,10 +263,14 @@ export const crmTools = [
   ),
   tool(
     'crm_preview_invoice',
-    'Calculate and review the invoice without issuing. Amounts are in CAD cents. Override time in minutes and optionally add a custom advance line. Use the returned input, preview revision and subtotal on confirmation.',
+    'Calculate an invoice and return a private, printable preview URL valid for seven days. This does not issue an invoice or reserve an invoice number. Use CAD cents and override time in minutes. Use the returned input, preview revision and subtotal on confirmation.',
     previewInvoiceInput,
-    true,
-    (input, actor) => billingResult(() => previewInvoice(actor, input)),
+    false,
+    (input, actor) =>
+      billingResult(async () => {
+        const { previewPath, ...draft } = await previewInvoice(actor, input);
+        return { ...draft, previewUrl: issuer + previewPath };
+      }),
     canManageBilling,
   ),
   tool(

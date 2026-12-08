@@ -256,6 +256,20 @@ export type Invoice = {
   };
 };
 
+export type InvoiceDraft = Pick<
+  Invoice,
+  | 'profile'
+  | 'lines'
+  | 'issuedOn'
+  | 'dueOn'
+  | 'subtotalCents'
+  | 'gstCents'
+  | 'qstCents'
+  | 'totalCents'
+> & {
+  input: z.infer<typeof previewInvoiceInput>;
+};
+
 export function invoiceCreditCents(invoice: Invoice) {
   return (invoice.advanceApplications ?? []).reduce(
     (sum, item) => sum + item.amountCents,
@@ -362,8 +376,10 @@ export type InvoiceEmailReceipt = {
   acceptedAt: string;
 };
 
-export function invoiceDetails(invoice: Invoice): z.infer<typeof invoiceDocumentFields> {
-  const lastEdit = invoice.edits?.at(-1);
+export function invoiceDetails(
+  invoice: Invoice | InvoiceDraft,
+): z.infer<typeof invoiceDocumentFields> {
+  const lastEdit = 'number' in invoice ? invoice.edits?.at(-1) : undefined;
   if (lastEdit) return lastEdit.details;
   const language = invoice.input.language ?? 'fr';
   return {

@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { hasSession } from '@/lib/crm/auth';
 import { LoginForm } from './form';
+import { invoiceDraftLogin } from '@/lib/crm/invoice-draft-link';
 import { logTimeQuery } from '@/lib/crm/log-time-link';
 import { CrmBrand } from '../brand';
 import '../workspace.css';
@@ -12,10 +13,11 @@ export const metadata = {
 export default async function Login({
   searchParams,
 }: {
-  searchParams: { logTime?: string | string[] };
+  searchParams: { logTime?: string | string[]; invoiceDraft?: string | string[] };
 }) {
-  const query = logTimeQuery(searchParams.logTime);
-  if (await hasSession()) redirect('/crm' + query);
+  const draft = invoiceDraftLogin(searchParams.invoiceDraft);
+  const query = draft?.query ?? logTimeQuery(searchParams.logTime);
+  if (await hasSession()) redirect(draft?.destination ?? '/crm' + query);
   return (
     <main className="crm crm-login">
       <section aria-labelledby="login-heading">

@@ -36,6 +36,8 @@ function fixture() {
     './redis-auth': {},
   });
   let raw = '';
+  const drafts = new Map();
+  const draftLink = load('lib/crm/invoice-draft-link.ts');
   const state = {
     entries: [{ id: 'work-1', engagementId: project, minutes: 1440 }],
     engagements: [
@@ -45,6 +47,7 @@ function fixture() {
   const billing = load('lib/crm/billing-store.ts', {
     'server-only': {},
     './billing-model': model,
+    './invoice-draft-link': draftLink,
     './identity': { ...identity, authSecret: () => 'billing-test-secret' },
     './model': { coveredMinutesByEntry: () => new Map() },
     './board-store': {
@@ -57,8 +60,16 @@ function fixture() {
     },
     './hours': { readTrackedHours: async () => state.entries },
     './redis': {
-      redisCommand: async ([command, , , , previous, next]) => {
-        if (command === 'GET') return raw;
+      redisCommand: async ([command, key, value, option, previous, next]) => {
+        if (command === 'GET')
+          return key.includes(':draft:') ? (drafts.get(key) ?? null) : raw;
+        if (command === 'SET') {
+          assert.match(key, /:draft:[a-f0-9]{64}$/);
+          assert.equal(option, 'EX');
+          assert.equal(previous, 7 * 24 * 60 * 60);
+          drafts.set(key, value);
+          return 'OK';
+        }
         if (previous !== raw) return 0;
         raw = next;
         return 1;
@@ -93,7 +104,17 @@ function fixture() {
     delete stored.invoices[0].input.recipientEmail;
     raw = JSON.stringify(stored);
   }
-  return { billing, model, identity, state, update, issue, makeInvoiceLegacy };
+  return {
+    billing,
+    model,
+    identity,
+    state,
+    update,
+    issue,
+    makeInvoiceLegacy,
+    drafts,
+    draftLink,
+  };
 }
 
 test('billing data is private and issuer settings are independent and versioned', async () => {
@@ -584,6 +605,11 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
   assert.equal(draft.lines[0].minutes, 1800);
   assert.equal(draft.lines[0].amountCents, 210000);
   assert.equal(draft.lines[1].amountCents, 790000);
+  assert.match(
+    draft.previewUrl,
+    /^https:\/\/nomasoft\.dev\/crm\/invoice-drafts\/[a-f0-9]{64}$/,
+  );
+  assert.ok(Date.parse(draft.previewExpiresAt) > Date.now());
   assert.equal(await billing.getInvoice(admin, payload.requestId), null);
 
   const issued = await call(admin, 'tools/call', {
@@ -622,6 +648,58 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
   });
   assert.equal(badEmail.result.isError, true);
   assert.match(badEmail.result.content[0].text, /confirmed recipient/i);
+});
+
+test('invoice draft links open a private printable snapshot without reserving a number', async () => {
+  const { billing, model, update, issue, drafts, draftLink, state } = fixture();
+  const { revision } = await billing.saveIssuerSettings(admin, update);
+  const data = { ...issue, issuerRevision: revision };
+  const preview = await billing.previewInvoice(admin, data);
+  const replay = await billing.previewInvoice(admin, data);
+  assert.equal(preview.previewPath, replay.previewPath);
+  assert.equal(drafts.size, 1);
+  const [id] = preview.previewPath.split('/').slice(-1);
+
+  let session = admin;
+  const { default: DraftPage } = load('app/crm/invoice-drafts/[id]/page.tsx', {
+    'next/navigation': {
+      notFound: () => {
+        throw new Error('not found');
+      },
+      redirect: (url) => {
+        throw new Error('redirect: ' + url);
+      },
+    },
+    '@/lib/crm/auth': { hasSession: async () => session === nonAdmin },
+    '@/lib/crm/billing-session': {
+      billingSession: async () => (session === admin ? admin : null),
+    },
+    '@/lib/crm/billing-store': billing,
+    '@/lib/crm/invoice-draft-link': draftLink,
+    '../../billing/shell': { default: ({ children }) => children },
+    '../../billing/invoices/[id]/document': invoiceDocument(model),
+  });
+  state.entries[0].minutes = 720;
+  const markup = renderToStaticMarkup(await DraftPage({ params: { id } }));
+  assert.match(markup, /Brouillon/);
+  assert.match(markup, /Date d’émission proposée/);
+  assert.match(markup, /24 h/);
+  assert.doesNotMatch(markup, /NS-0001/);
+  assert.deepEqual(await billing.listInvoices(admin), []);
+  await assert.rejects(billing.getInvoiceDraft(nonAdmin, id), { status: 403 });
+
+  session = nonAdmin;
+  await assert.rejects(DraftPage({ params: { id } }), /not found/);
+  session = null;
+  await assert.rejects(
+    DraftPage({ params: { id } }),
+    new RegExp(`redirect: /crm/login\\?invoiceDraft=${id}`),
+  );
+  assert.equal(draftLink.invoiceDraftLogin('https://example.com'), null);
+  assert.equal(draftLink.invoiceDraftLogin(id).destination, preview.previewPath);
+  session = admin;
+  drafts.clear();
+  await assert.rejects(DraftPage({ params: { id } }), /not found/);
 });
 
 test('a preview detects changes to overridden source data and preserves the logged time', async () => {

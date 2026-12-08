@@ -2,6 +2,7 @@ import { getServerSession } from 'next-auth';
 import { redirect } from 'next/navigation';
 import { authOptions } from '@/lib/crm/next-auth';
 import { clearAuthCookies, issueAccess } from '@/lib/crm/auth';
+import { invoiceDraftLogin } from '@/lib/crm/invoice-draft-link';
 import { logTimeQuery } from '@/lib/crm/log-time-link';
 export const dynamic = 'force-dynamic';
 async function renew() {
@@ -15,8 +16,11 @@ async function renew() {
 }
 
 export async function GET(request: Request) {
-  const query = logTimeQuery(new URL(request.url).searchParams.get('logTime'));
-  redirect(((await renew()) ? '/crm' : '/crm/login') + query);
+  const params = new URL(request.url).searchParams;
+  const draft = invoiceDraftLogin(params.get('invoiceDraft'));
+  const query = draft?.query ?? logTimeQuery(params.get('logTime'));
+  if (!(await renew())) redirect('/crm/login' + query);
+  redirect(draft?.destination ?? '/crm' + query);
 }
 export async function POST(request: Request) {
   if (request.headers.get('x-nomasoft-crm') !== '1')

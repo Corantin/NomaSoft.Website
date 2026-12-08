@@ -1,6 +1,7 @@
 import 'server-only';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { redisCommand } from './redis';
+import { invoiceDraftPath, isInvoiceDraftId } from './invoice-draft-link';
 import { authSecret, canManageBilling } from './identity';
 import { crmRecords } from './board-store';
 import { readTrackedHours } from './hours';
@@ -31,6 +32,7 @@ import {
   supportsInvoice,
   type Invoice,
   type InvoiceLine,
+  type InvoiceDraft,
   type IssuerId,
   type IssuerSettings,
 } from './billing-model';
@@ -374,11 +376,41 @@ async function buildInvoicePreview(
   return { ...draft, previewRevision };
 }
 
+const draftTtl = 7 * 24 * 60 * 60;
+
+function draftKey(id: string) {
+  return key + ':draft:' + id;
+}
+
 export async function previewInvoice(actor: unknown, payload: unknown) {
-  requireBilling(actor);
+  const owner = requireBilling(actor);
   const input = previewInvoiceInput.parse(payload);
   const { records } = await readBilling();
-  return { input, ...(await buildInvoicePreview(records, input)) };
+  const draft = { input, ...(await buildInvoicePreview(records, input)) };
+  const id = createHmac('sha256', authSecret())
+    .update(JSON.stringify(['nomasoft:invoice-draft:v1', owner, draft.previewRevision]))
+    .digest('hex');
+  const previewExpiresAt = new Date(Date.now() + draftTtl * 1000).toISOString();
+  await redisCommand([
+    'SET',
+    draftKey(id),
+    JSON.stringify({ owner, draft }),
+    'EX',
+    draftTtl,
+  ]);
+  return { ...draft, previewPath: invoiceDraftPath(id), previewExpiresAt };
+}
+
+export async function getInvoiceDraft(
+  actor: unknown,
+  id: string,
+): Promise<InvoiceDraft | null> {
+  const owner = requireBilling(actor);
+  if (!isInvoiceDraftId(id)) return null;
+  const raw = await redisCommand(['GET', draftKey(id)]);
+  if (!raw) return null;
+  const stored: { owner: string; draft: InvoiceDraft } = JSON.parse(raw);
+  return stored.owner === owner ? stored.draft : null;
 }
 
 export async function issueInvoice(actor: unknown, payload: unknown) {

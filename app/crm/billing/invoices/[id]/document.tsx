@@ -1,23 +1,29 @@
 import {
-  invoiceCollectibleCents,
   invoiceCreditCents,
   invoiceDetails,
   type Invoice,
+  type InvoiceDraft,
 } from '@/lib/crm/billing-model';
 import PrintInvoice from './print';
 import { invoiceCopy } from './copy';
 
-export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
+export default function InvoiceDocument({
+  invoice,
+}: {
+  invoice: Invoice | InvoiceDraft;
+}) {
   const { profile, input } = invoice;
   const details = invoiceDetails(invoice);
   const language = details.language;
   const copy = invoiceCopy[language];
-  const money = (cents: number) =>
-    new Intl.NumberFormat(copy.locale, {
-      style: 'currency',
-      currency: profile.currency,
-    }).format(cents / 100);
-  const editedAt = invoice.edits?.at(-1)?.at;
+  const formatter = new Intl.NumberFormat(copy.locale, {
+    style: 'currency',
+    currency: profile.currency,
+  });
+  const money = (cents: number) => formatter.format(cents / 100);
+  const issued = 'number' in invoice ? invoice : undefined;
+  const editedAt = issued?.edits?.at(-1)?.at;
+  const creditCents = issued ? invoiceCreditCents(issued) : 0;
   const taxNote = copy.taxes[input.taxTreatment];
   const showRate = invoice.lines.some(({ rateCents }) => typeof rateCents === 'number');
 
@@ -34,14 +40,14 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
           </div>
           <div>
             <h1>{copy.title}</h1>
-            <strong>{invoice.number}</strong>
-            {invoice.voidedAt && (
+            <strong>{issued ? issued.number : copy.draft}</strong>
+            {issued?.voidedAt && (
               <p>
                 <strong>{language === 'fr' ? 'Annulée' : 'Void'}</strong>
               </p>
             )}
             <p>
-              {copy.issued} {invoice.issuedOn}
+              {issued ? copy.issued : copy.proposedIssue} {invoice.issuedOn}
             </p>
             {editedAt && (
               <p>
@@ -53,7 +59,7 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
               </p>
             )}
             <p>
-              {copy.due} {invoice.dueOn}
+              {issued ? copy.due : copy.proposedDue} {invoice.dueOn}
             </p>
           </div>
         </header>
@@ -122,7 +128,7 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
               {money(invoice.totalCents)} {profile.currency}
             </dd>
           </div>
-          {invoiceCreditCents(invoice) > 0 && (
+          {creditCents > 0 && (
             <>
               <div>
                 <dt>
@@ -130,12 +136,12 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
                     ? 'Crédit d’avance appliqué'
                     : 'Advance credit applied'}
                 </dt>
-                <dd>{money(-invoiceCreditCents(invoice))}</dd>
+                <dd>{money(-creditCents)}</dd>
               </div>
               <div>
                 <dt>{language === 'fr' ? 'Total après crédit' : 'Total after credit'}</dt>
                 <dd>
-                  {money(invoiceCollectibleCents(invoice))} {profile.currency}
+                  {money(invoice.totalCents - creditCents)} {profile.currency}
                 </dd>
               </div>
             </>
