@@ -21,7 +21,6 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.crm-topbar,
 .crm-title,
 .crm-tools,
 .crm-tools > label,
@@ -38,6 +37,9 @@
   gap: 9px;
 }
 .crm-topbar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
   min-height: 60px;
   gap: 16px;
   background: theme('colors.zinc.950');
@@ -53,15 +55,50 @@
   letter-spacing: 0.23em;
   text-transform: uppercase;
 }
-.crm-workspace-label {
-  border-left: 1px solid var(--line);
-  padding-left: 16px;
+.crm-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  border-inline-start: 1px solid var(--line);
+  padding-inline-start: 10px;
+}
+.crm-navigation a {
+  padding: 7px 9px;
+  border-radius: 7px;
   color: var(--muted);
   font-size: 13px;
+  white-space: nowrap;
+}
+.crm-navigation a:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+.crm-navigation a[aria-current] {
+  background: var(--hover);
+  color: var(--accent-strong);
+  font-weight: 600;
 }
 .crm-topbar form {
-  margin-left: auto;
-  flex-shrink: 0;
+  justify-self: end;
+}
+@media (max-width: 560px) {
+  .crm-topbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+  }
+  .crm-topbar .crm-brand {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  .crm-navigation {
+    border-inline-start: 0;
+    padding-inline-start: 0;
+    gap: 2px;
+  }
+  .crm-navigation a {
+    padding-inline: 7px;
+  }
 }
 .crm-main {
   padding: 28px var(--edge);
@@ -554,11 +591,6 @@
   .crm-pair {
     grid-template-columns: 1fr;
     gap: 0;
-  }
-}
-@media (max-width: 460px) {
-  .crm-workspace-label {
-    display: none;
   }
 }
 .crm-ledger-row {

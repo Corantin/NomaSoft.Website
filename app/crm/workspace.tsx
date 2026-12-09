@@ -24,9 +24,8 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { signOut } from 'next-auth/react';
 import Link from 'next/link';
-import { CrmBrand } from './brand';
+import CrmNavigation from './navigation';
 import ProjectTasks from './project-tasks';
 import ProjectLinks from './project-links';
 import ProjectNotes from './project-notes';
@@ -479,19 +478,7 @@ export default function Workspace({ currentMember, billingAccess = false }: { cu
   );
   return (
     <main className="crm">
-      <header className="crm-topbar">
-        <CrmBrand />
-        <span className="crm-workspace-label">Project workspace</span>
-        {billingAccess && <Link href={{ pathname: '/crm/billing' }}>Billing</Link>}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void signOut({ callbackUrl: '/crm/login' });
-          }}
-        >
-          <button className="crm-secondary">Sign out</button>
-        </form>
-      </header>
+      <CrmNavigation billingAccess={billingAccess} />
       <div className="crm-main">
         <div className="crm-title">
           <div>
