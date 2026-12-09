@@ -53,7 +53,7 @@ const nextConfig = {
   productionBrowserSourceMaps: true,
   experimental: {
     typedRoutes: true,
-    serverComponentsExternalPackages: ['passkit-generator'],
+    serverComponentsExternalPackages: ['passkit-generator', 'pdfmake'],
     outputFileTracingIncludes: {
       '/card/wallet/apple': ['./wallet/assets/*'],
     },

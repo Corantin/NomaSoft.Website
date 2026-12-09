@@ -194,6 +194,13 @@ export const confirmedInvoiceInput = issueInvoiceInput.extend({
   previewRevision,
   confirmed: z.literal(true),
 });
+export const publishInvoiceInput = z.object({
+  draftId: previewRevision,
+  previewRevision,
+  requestId: z.uuid(),
+  confirmed: z.literal(true),
+  confirmedRecipient: z.email().trim().max(254).optional(),
+});
 export type IssueInvoiceInput = z.infer<typeof issueInvoiceInput>;
 
 export type InvoiceLine = {
@@ -247,6 +254,7 @@ export type Invoice = {
   advanceRefunds?: AdvanceRefund[];
   balanceHistory?: { at: string; actor: string; balanceCents: number }[];
   delivery?: InvoiceDelivery;
+  publication?: { recipient: string | null; deliveryRevision: string };
   documentRevision?: string;
   edits?: {
     at: string;

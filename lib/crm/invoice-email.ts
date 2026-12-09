@@ -1,8 +1,16 @@
 import 'server-only';
-import { invoiceDetails, invoiceEmailInput, type Invoice } from './billing-model';
+import {
+  invoiceDetails,
+  invoiceEmailInput,
+  publishInvoiceInput,
+  type Invoice,
+} from './billing-model';
 import {
   BillingError,
   getInvoice,
+  getInvoiceDraft,
+  issueInvoice,
+  invoiceInteracUrl,
   publicInvoiceUrl,
   saveInvoiceEmailReceipt,
 } from './billing-store';
@@ -25,7 +33,7 @@ export function invoiceEmail(invoice: Invoice, url: string, balanceCents: number
   const label = french ? 'Solde à payer' : 'Balance due';
   const due = french ? 'Échéance' : 'Due date';
   const button =
-    balanceCents === 0
+    balanceCents <= 0 || !invoiceInteracUrl(invoice)
       ? french
         ? 'Consulter la facture'
         : 'View invoice'
@@ -33,8 +41,8 @@ export function invoiceEmail(invoice: Invoice, url: string, balanceCents: number
         ? 'Consulter et payer la facture'
         : 'View and pay invoice';
   const intro = french
-    ? 'Votre facture est disponible en ligne.'
-    : 'Your invoice is available online.';
+    ? 'Votre facture est jointe à ce courriel et disponible en ligne.'
+    : 'Your invoice is attached to this email and available online.';
   const amount =
     new Intl.NumberFormat(locale, {
       style: 'currency',
@@ -89,6 +97,16 @@ export async function sendInvoiceEmail(actor: unknown, input: unknown) {
   const apiKey = process.env.RESEND_API_KEY;
   const sender = process.env.RESEND_FROM_EMAIL || 'notifications@nomasoft.dev';
   if (!apiKey) throw new BillingError('Invoice email is not configured.', 503);
+  // Generate the attachment before calling the provider so a failed render cannot send a partial email.
+  const pdf = await import('./invoice-pdf')
+    .then(({ invoicePdf }) => invoicePdf(invoice))
+    .catch(() => {
+      throw new BillingError('Could not generate the invoice PDF. Try again.', 502);
+    });
+  const filename =
+    (invoiceDetails(invoice).language === 'fr' ? 'Facture-' : 'Invoice-') +
+    invoice.number.replace(/[^a-zA-Z0-9-]/g, '-') +
+    '.pdf';
   let response: Response;
   try {
     response = await fetch('https://api.resend.com/emails', {
@@ -102,6 +120,7 @@ export async function sendInvoiceEmail(actor: unknown, input: unknown) {
         from: sender.includes('<') ? sender : 'NomaSoft <' + sender + '>',
         to: [recipient],
         reply_to: invoice.profile.billingEmail,
+        attachments: [{ filename, content: pdf.toString('base64') }],
         ...invoiceEmail(invoice, url, invoice.delivery.balanceCents),
       }),
       cache: 'no-store',
@@ -134,4 +153,49 @@ export async function sendInvoiceEmail(actor: unknown, input: unknown) {
     acceptedAt: new Date().toISOString(),
   });
   return { id: receipt.id, recipient: receipt.recipient, acceptedAt: receipt.acceptedAt };
+}
+
+export async function publishInvoice(actor: unknown, payload: unknown) {
+  const { draftId, previewRevision, requestId, confirmedRecipient } =
+    publishInvoiceInput.parse(payload);
+  const draft = await getInvoiceDraft(actor, draftId);
+  if (!draft) throw new BillingError('Invoice draft not found.', 404);
+  if (draft.previewRevision !== previewRevision)
+    throw new BillingError('This draft changed. Review it before publishing.', 409);
+
+  const invoice = await issueInvoice(
+    actor,
+    {
+      ...draft.input,
+      draftId,
+      previewRevision,
+      requestId,
+      expectedSubtotalCents: draft.subtotalCents,
+    },
+    { recipient: confirmedRecipient ?? null },
+  );
+  if (!confirmedRecipient)
+    return { invoice, email: { status: 'not_requested' as const } };
+
+  try {
+    const receipt = await sendInvoiceEmail(actor, {
+      invoiceId: invoice.id,
+      revision: invoice.publication?.deliveryRevision,
+      recipient: confirmedRecipient,
+      requestId,
+    });
+    return { invoice, email: { status: 'accepted' as const, ...receipt } };
+  } catch (error) {
+    return {
+      invoice,
+      email: {
+        status: 'not_confirmed' as const,
+        recipient: confirmedRecipient,
+        error:
+          error instanceof BillingError
+            ? error.message
+            : 'Email delivery could not be confirmed.',
+      },
+    };
+  }
 }

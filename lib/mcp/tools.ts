@@ -10,6 +10,7 @@ import {
   invoiceDetails,
   saveInvoiceDraftInput,
   refundAdvanceInput,
+  publishInvoiceInput,
   invoiceDocumentRevision,
   invoiceDeliveryInput,
   issuerId,
@@ -36,7 +37,7 @@ import {
   issueInvoice,
   saveIssuerSettings,
 } from '@/lib/crm/billing-store';
-import { sendInvoiceEmail } from '@/lib/crm/invoice-email';
+import { publishInvoice, sendInvoiceEmail } from '@/lib/crm/invoice-email';
 import * as board from '@/lib/crm/handlers/board';
 import * as tasks from '@/lib/crm/handlers/tasks';
 import * as hours from '@/lib/crm/handlers/hours';
@@ -78,13 +79,14 @@ function tool<S extends z.ZodObject>(
   readOnlyHint: boolean,
   run: (args: z.output<S>, actor: string) => Promise<Response>,
   availableTo: (actor: string) => boolean = () => true,
+  openWorldHint = false,
 ) {
   return {
     definition: {
       name,
       description,
       inputSchema: z.toJSONSchema(schema, { io: 'input', target: 'draft-7' }),
-      annotations: { readOnlyHint, openWorldHint: false },
+      annotations: { readOnlyHint, openWorldHint },
     },
     availableTo,
     call: (args: unknown, actor: string) => run(schema.parse(args), actor),
@@ -322,7 +324,7 @@ export const crmTools = [
   ),
   tool(
     'crm_send_invoice_email',
-    'Email an issued invoice with its NomaSoft customer link. Send only when the user authorizes this invoice and recipient. Reuse the request UUID on retry.',
+    'Email an issued invoice as a PDF attachment with its NomaSoft customer link. Send only when the user authorizes this invoice and recipient. Reuse the request UUID on retry.',
     confirmedInvoiceEmailInput,
     false,
     (input, actor) =>
@@ -334,6 +336,7 @@ export const crmTools = [
         return sendInvoiceEmail(actor, input);
       }),
     canManageBilling,
+    true,
   ),
 
   tool(
@@ -358,6 +361,19 @@ export const crmTools = [
     true,
     ({ project }, actor) => billingResult(() => getInvoiceSources(actor, project)),
     canManageBilling,
+  ),
+  tool(
+    'crm_publish_invoice',
+    'Issue a reviewed invoice draft and enable its customer link. Use the saved draft ID, reviewed preview revision, and a request UUID. Only publish after the user confirms. Supply confirmedRecipient only when the user also confirms sending the PDF to the email already saved on the draft. Report publication and email status separately. Reuse the same request UUID when retrying.',
+    publishInvoiceInput,
+    false,
+    (input, actor) =>
+      billingResult(async () => {
+        const { invoice, email } = await publishInvoice(actor, input);
+        return { invoice: invoiceResult(invoice), email };
+      }),
+    canManageBilling,
+    true,
   ),
   tool(
     'crm_issue_invoice',

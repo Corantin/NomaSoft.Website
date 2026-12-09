@@ -3,7 +3,7 @@ import { invoiceDetails } from '@/lib/crm/billing-model';
 import { invoiceInteracUrl, readPublicInvoice } from '@/lib/crm/billing-store';
 import { CrmBrand } from '@/app/crm/brand';
 import InvoiceDocument from '@/app/crm/billing/invoices/[id]/document';
-import { invoiceCopy } from '@/app/crm/billing/invoices/[id]/copy';
+import { invoiceCopy } from '@/lib/crm/invoice-copy';
 import '@/app/crm/workspace.css';
 import '@/app/crm/billing/billing.css';
 

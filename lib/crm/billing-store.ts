@@ -545,15 +545,25 @@ export async function getOpenInvoiceDraft(actor: unknown, id: string) {
   return issued ? null : draft;
 }
 
-export async function issueInvoice(actor: unknown, payload: unknown) {
+export async function issueInvoice(
+  actor: unknown,
+  payload: unknown,
+  publication?: { recipient: string | null },
+) {
   const issuedBy = requireBilling(actor);
   const input = issueInvoiceInput.parse(payload);
+  if (publication) authSecret();
+  if (publication?.recipient && publication.recipient !== input.recipientEmail)
+    throw new BillingError('Confirm the recipient saved on the invoice draft.');
+
   for (let attempt = 0; attempt < 4; attempt++) {
     const { raw, records } = await readBilling();
     const previous = records.invoices.find(({ id }) => id === input.requestId);
     if (previous) {
       if (
-        JSON.stringify(issueInvoiceInput.parse(previous.input)) === JSON.stringify(input)
+        JSON.stringify(issueInvoiceInput.parse(previous.input)) ===
+          JSON.stringify(input) &&
+        previous.publication?.recipient === publication?.recipient
       )
         return previous;
       throw new BillingError('This issuance request was already used.', 409);
@@ -592,6 +602,16 @@ export async function issueInvoice(actor: unknown, payload: unknown) {
       input,
       issuedBy,
     };
+    if (publication) {
+      const deliveryRevision = randomUUID();
+      invoice.delivery = {
+        revision: deliveryRevision,
+        publicKey: randomUUID(),
+        balanceCents: invoice.totalCents,
+        interacUrl: '',
+      };
+      invoice.publication = { ...publication, deliveryRevision };
+    }
     if (records.invoices.some(({ number }) => number === invoice.number))
       throw new BillingError(
         'This invoice number is already in use. Choose a different issuer prefix.',

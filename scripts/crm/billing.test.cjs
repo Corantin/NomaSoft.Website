@@ -280,7 +280,7 @@ test('fixed-price invoices omit the rate column in both languages', async () => 
 function invoiceDocument(model) {
   return load('app/crm/billing/invoices/[id]/document.tsx', {
     '@/lib/crm/billing-model': model,
-    './copy': load('app/crm/billing/invoices/[id]/copy.ts'),
+    '@/lib/crm/invoice-copy': load('lib/crm/invoice-copy.ts'),
     './print': { default: ({ label }) => createElement('button', null, label) },
   });
 }
@@ -331,7 +331,7 @@ test('customer invoice links require a valid signature, show the selected balanc
     '@/lib/crm/billing-store': billing,
     '@/app/crm/brand': { CrmBrand: () => null },
     '@/app/crm/billing/invoices/[id]/document': invoiceDocument(model),
-    '@/app/crm/billing/invoices/[id]/copy': load('app/crm/billing/invoices/[id]/copy.ts'),
+    '@/lib/crm/invoice-copy': load('lib/crm/invoice-copy.ts'),
     '@/app/crm/workspace.css': {},
     '@/app/crm/billing/billing.css': {},
   });
@@ -374,6 +374,23 @@ test('customer invoice links require a valid signature, show the selected balanc
   assert.equal(await billing.readPublicInvoice(token), null);
 });
 
+function loadInvoiceEmail(model, billing) {
+  const pdf = load('lib/crm/invoice-pdf.ts', {
+    'server-only': {},
+    pdfmake: { default: require('pdfmake') },
+    'pdfmake/build/vfs_fonts': { default: require('pdfmake/build/vfs_fonts') },
+    './billing-model': model,
+    './invoice-copy': load('lib/crm/invoice-copy.ts'),
+  });
+  const email = load('lib/crm/invoice-email.ts', {
+    'server-only': {},
+    './billing-model': model,
+    './billing-store': billing,
+    './invoice-pdf': pdf,
+  });
+  return { ...email, ...pdf };
+}
+
 test('invoice email uses the saved balance, escapes issuer text, and sends through a stubbed provider', async (t) => {
   const { billing, model, update, issue } = fixture();
   const { revision } = await billing.saveIssuerSettings(admin, {
@@ -413,11 +430,7 @@ test('invoice email uses the saved balance, escapes issuer text, and sends throu
   t.after(() => {
     global.fetch = priorFetch;
   });
-  const { sendInvoiceEmail } = load('lib/crm/invoice-email.ts', {
-    'server-only': {},
-    './billing-model': model,
-    './billing-store': billing,
-  });
+  const { sendInvoiceEmail, invoiceEmail, invoicePdf } = loadInvoiceEmail(model, billing);
   await assert.rejects(sendInvoiceEmail(nonAdmin, request), { status: 403 });
   await assert.rejects(sendInvoiceEmail(admin, { ...request, revision }), {
     status: 409,
@@ -444,10 +457,126 @@ test('invoice email uses the saved balance, escapes issuer text, and sends throu
   );
   const email = JSON.parse(options.body);
   assert.match(email.html, /Business &lt;tag&gt;/);
-  assert.match(email.html, /View and pay invoice/);
+  assert.match(email.html, /View invoice/);
+  assert.doesNotMatch(email.html, /View and pay invoice/);
   assert.ok(email.html.includes(saved.customerUrl));
   assert.match(email.text, /1,500.00/);
   assert.deepEqual(email.to, [request.recipient]);
+  assert.equal(email.attachments.length, 1);
+  const [attachment] = email.attachments;
+  assert.equal(attachment.filename, 'Invoice-' + invoice.number + '.pdf');
+  const bytes = Buffer.from(attachment.content, 'base64');
+  assert.match(bytes.subarray(0, 8).toString(), /^%PDF-/);
+  const withDelivery = await billing.getInvoice(admin, invoice.id);
+  assert.deepEqual(await invoicePdf(withDelivery), bytes);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(await invoicePdf(withDelivery), bytes);
+
+  const french = { ...withDelivery, input: { ...withDelivery.input, language: 'fr' } };
+  const withoutCheckout = invoiceEmail(french, saved.customerUrl, 150000);
+  assert.match(withoutCheckout.html, /Consulter la facture/);
+  assert.doesNotMatch(withoutCheckout.html, /Consulter et payer la facture/);
+  const checkout = {
+    ...french,
+    delivery: {
+      ...french.delivery,
+      interacUrl: 'https://etransfer.interac.ca/payment-request/test',
+    },
+  };
+  assert.match(
+    invoiceEmail(checkout, saved.customerUrl, 150000).html,
+    /Consulter et payer la facture/,
+  );
+  assert.doesNotMatch(
+    invoiceEmail(checkout, saved.customerUrl, 0).html,
+    /Consulter et payer la facture/,
+  );
+});
+
+test('publishing a draft confirms the configured address and retries email without issuing twice', async (t) => {
+  const { billing, model, update, issue } = fixture();
+  const { revision } = await billing.saveIssuerSettings(admin, update);
+  const recipientEmail = 'client@example.com';
+  const draft = await billing.previewInvoice(admin, {
+    ...issue,
+    issuerRevision: revision,
+    recipientEmail,
+  });
+  const { publishInvoice } = loadInvoiceEmail(model, billing);
+  const input = {
+    draftId: draft.draftId,
+    previewRevision: draft.previewRevision,
+    requestId,
+    confirmed: true,
+    confirmedRecipient: recipientEmail,
+  };
+  const attempts = [];
+  const priorKey = process.env.RESEND_API_KEY;
+  const priorFetch = global.fetch;
+  process.env.RESEND_API_KEY = 'test-only';
+  global.fetch = async (url, options) => {
+    attempts.push([url, options.headers['Idempotency-Key'], options.body]);
+    return attempts.length === 1
+      ? Response.json({}, { status: 503 })
+      : Response.json({ id: 'publish-receipt' });
+  };
+  t.after(() => {
+    if (priorKey === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = priorKey;
+    global.fetch = priorFetch;
+  });
+
+  await assert.rejects(publishInvoice(nonAdmin, input), { status: 403 });
+  await assert.rejects(publishInvoice(admin, { ...input, confirmed: false }));
+  await assert.rejects(
+    publishInvoice(admin, { ...input, confirmedRecipient: 'other@example.com' }),
+    {
+      status: 400,
+    },
+  );
+  assert.equal((await billing.listInvoices(admin, {})).length, 0);
+  assert.equal(attempts.length, 0);
+
+  const first = await publishInvoice(admin, input);
+  assert.equal(first.invoice.number, 'NS-0001');
+  assert.equal(first.email.status, 'not_confirmed');
+  assert.match(billing.publicInvoiceUrl(first.invoice), /nomasoft\.dev\/pay\//);
+  assert.equal(first.invoice.delivery.balanceCents, first.invoice.totalCents);
+  assert.equal(first.invoice.delivery.interacUrl, '');
+  assert.equal(await billing.getOpenInvoiceDraft(admin, draft.draftId), null);
+
+  const retry = await publishInvoice(admin, input);
+  assert.equal(retry.invoice.id, first.invoice.id);
+  assert.equal(retry.email.status, 'accepted');
+  assert.equal(retry.email.id, 'publish-receipt');
+  assert.equal((await billing.listInvoices(admin, {})).length, 1);
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.equal(JSON.parse(attempts[1][2]).attachments[0].filename, 'Facture-NS-0001.pdf');
+  assert.equal((await publishInvoice(admin, input)).email.status, 'accepted');
+  assert.equal(attempts.length, 2);
+  await assert.rejects(
+    publishInvoice(admin, { ...input, confirmedRecipient: undefined }),
+    {
+      status: 409,
+    },
+  );
+  const linkOnly = await billing.previewInvoice(admin, {
+    ...issue,
+    issuerRevision: revision,
+    recipientEmail,
+    sources: [],
+    advance: { description: 'Acompte', amountCents: 1000 },
+  });
+  const published = await publishInvoice(admin, {
+    draftId: linkOnly.draftId,
+    previewRevision: linkOnly.previewRevision,
+    requestId: randomUUID(),
+    confirmed: true,
+  });
+  assert.equal(published.email.status, 'not_requested');
+  assert.ok(billing.publicInvoiceUrl(published.invoice));
+  assert.equal(attempts.length, 2);
 });
 
 test('issued invoices can be edited without changing totals and voiding revokes the customer link', async () => {
@@ -559,6 +688,7 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
     'crm_save_invoice_draft',
     'crm_get_invoice_draft',
     'crm_issue_invoice',
+    'crm_publish_invoice',
     'crm_edit_invoice',
     'crm_void_invoice',
     'crm_get_invoice_document',

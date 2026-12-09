@@ -5,7 +5,7 @@ import {
   type InvoiceDraft,
 } from '@/lib/crm/billing-model';
 import PrintInvoice from './print';
-import { invoiceCopy } from './copy';
+import { invoiceCopy } from '@/lib/crm/invoice-copy';
 
 export default function InvoiceDocument({
   invoice,
