@@ -2,6 +2,11 @@ import 'server-only';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { redisCommand } from './redis';
 import {
+  billingRecordsKey as key,
+  readBilling,
+  type BillingRecords,
+} from './billing-records';
+import {
   invoiceDraftEditPath,
   invoiceDraftPath,
   isInvoiceDraftId,
@@ -9,7 +14,7 @@ import {
 import { authSecret, canManageBilling } from './identity';
 import { crmRecords } from './board-store';
 import { readTrackedHours } from './hours';
-import { coveredMinutesByEntry } from './model';
+import { acceptsPayments, coveredMinutesByEntry, payment, type Payment } from './model';
 import {
   applyAdvanceInput,
   defaultIssuer,
@@ -43,12 +48,6 @@ import {
   type IssuerSettings,
 } from './billing-model';
 
-type BillingRecords = {
-  issuers: Partial<Record<IssuerId, IssuerSettings>>;
-  invoices: Invoice[];
-};
-
-const key = 'nomasoft:crm:billing:' + (process.env.VERCEL_ENV || process.env.NODE_ENV);
 const saveIfCurrent = `
 local current = redis.call('GET', KEYS[1]) or ''
 if current ~= ARGV[1] then return 0 end
@@ -71,12 +70,6 @@ function requireBilling(actor: unknown) {
       403,
     );
   return actor;
-}
-
-async function readBilling() {
-  const raw: string | null = await redisCommand(['GET', key]);
-  const records: BillingRecords = raw ? JSON.parse(raw) : { issuers: {}, invoices: [] };
-  return { raw: raw ?? '', records };
 }
 
 function issuerSettings(records: BillingRecords, id: IssuerId): IssuerSettings {
@@ -188,6 +181,7 @@ function invoiceSummary(invoice: Invoice) {
     documentRevision: invoice.documentRevision ?? '',
     paymentStatus: invoicePaymentStatus(invoice),
     balanceCents: invoiceBalanceCents(invoice),
+    deliveryRevision: invoice.delivery?.revision ?? '',
     creditCents: invoiceCreditCents(invoice),
   };
 }
@@ -688,8 +682,16 @@ export async function saveInvoiceDelivery(actor: unknown, input: unknown) {
         'Payment settings changed. Reload the invoice before saving.',
         409,
       );
-    if (data.balanceCents > invoiceCollectibleCents(invoice))
-      throw new BillingError('The balance cannot exceed the total after credits.');
+    const recordedCents = (invoice.payments ?? []).reduce(
+      (total, item) => total + item.cents,
+      0,
+    );
+    if (data.balanceCents > invoiceCollectibleCents(invoice) - recordedCents)
+      throw new BillingError(
+        recordedCents
+          ? 'The balance cannot exceed the total after recorded payments and credits.'
+          : 'The balance cannot exceed the total after credits.',
+      );
     if (invoice.advanceCents && data.balanceCents > 0) {
       const advance = advanceView(records, invoice);
       if (
@@ -741,19 +743,87 @@ export function invoiceInteracUrl(invoice: Invoice) {
 async function updateInvoice<T>(
   actor: unknown,
   id: string,
-  apply: (invoice: Invoice, records: BillingRecords) => T,
+  apply: (invoice: Invoice, records: BillingRecords) => T | Promise<T>,
 ) {
   requireBilling(actor);
   for (let attempt = 0; attempt < 4; attempt++) {
     const { records, raw } = await readBilling();
     const invoice = records.invoices.find((item) => item.id === id);
     if (!invoice) throw new BillingError('Invoice not found.', 404);
-    const result = apply(invoice, records);
+    const result = await apply(invoice, records);
     const next = JSON.stringify(records);
     if (next === raw || (await redisCommand(['EVAL', saveIfCurrent, 1, key, raw, next])))
       return result;
   }
   throw new BillingError('Invoice changed. Reload and try again.', 409);
+}
+
+export async function recordInvoicePayment(actor: unknown, input: unknown) {
+  const recordedBy = requireBilling(actor);
+  const data = payment.parse(input);
+  const invoiceId = data.invoiceId;
+  if (!invoiceId || data.invoiceRevision === undefined)
+    throw new BillingError('Choose an invoice and use its current payment revision.');
+  const board = await crmRecords();
+  const project = board.engagements.find(({ id }) => id === data.engagementId);
+  if (!project || !acceptsPayments(project.model))
+    throw new BillingError('This project cannot accept payments.');
+  if (board.payments.some(({ id, invoiceId }) => id === data.id && !invoiceId))
+    throw new BillingError('This payment request was already used.', 409);
+
+  return updateInvoice(recordedBy, invoiceId, async (invoice, records) => {
+    if (
+      invoice.input.project !== project.id ||
+      (invoice.customerId && invoice.customerId !== project.customerId)
+    )
+      throw new BillingError('Choose an invoice for this project and customer.', 409);
+    const previous = records.invoices
+      .flatMap(({ payments }) => payments ?? [])
+      .find(({ id }) => id === data.id);
+    if (previous) {
+      if (JSON.stringify(payment.parse(previous)) === JSON.stringify(data)) return;
+      throw new BillingError('This payment request was already used.', 409);
+    }
+    if (invoice.voidedAt) throw new BillingError('This invoice is void.', 409);
+    if ((invoice.delivery?.revision ?? '') !== data.invoiceRevision)
+      throw new BillingError(
+        'The invoice balance changed. Reopen the payment form.',
+        409,
+      );
+    const remaining = invoiceBalanceCents(invoice) - data.cents;
+    if (remaining < 0)
+      throw new BillingError('The payment cannot exceed the invoice balance.', 409);
+
+    const coveredHours: Payment['coveredHours'] = [];
+    if (remaining === 0 && invoice.input.sources.length) {
+      for (const { sourceId, loggedMinutes } of invoice.lines) {
+        if (sourceId && loggedMinutes !== undefined)
+          coveredHours.push({ id: sourceId, minutes: loggedMinutes });
+      }
+      const known = new Set(invoice.lines.map(({ sourceId }) => sourceId));
+      const legacy = new Set(invoice.input.sources.filter((id) => !known.has(id)));
+      if (legacy.size && project.model === 'Hourly') {
+        for (const { engagementId, id, minutes } of await readTrackedHours()) {
+          if (engagementId === project.id && legacy.has(id))
+            coveredHours.push({ id, minutes });
+        }
+      }
+    }
+
+    const recordedAt = new Date().toISOString();
+    (invoice.payments ??= []).push({
+      ...data,
+      coveredHours: coveredHours.length ? coveredHours : undefined,
+      actor: recordedBy,
+      recordedAt,
+    });
+    (invoice.balanceHistory ??= []).push({
+      at: recordedAt,
+      actor: recordedBy,
+      balanceCents: remaining,
+    });
+    updateInvoiceBalance(invoice, remaining);
+  });
 }
 
 export async function editInvoice(actor: unknown, input: unknown) {
@@ -907,7 +977,7 @@ function sameCreditAccount(advance: Invoice, invoice: Invoice) {
   );
 }
 
-function updateCreditDelivery(invoice: Invoice, balanceCents: number) {
+function updateInvoiceBalance(invoice: Invoice, balanceCents: number) {
   invoice.documentRevision = randomUUID();
   invoice.delivery = {
     revision: randomUUID(),
@@ -965,7 +1035,7 @@ export async function applyAdvance(actor: unknown, input: unknown) {
       at: new Date().toISOString(),
       actor: appliedBy,
     });
-    updateCreditDelivery(invoice, balance - data.amountCents);
+    updateInvoiceBalance(invoice, balance - data.amountCents);
     return invoice;
   });
 }
@@ -1001,7 +1071,7 @@ export async function refundAdvance(actor: unknown, input: unknown) {
       at: new Date().toISOString(),
       actor: refundedBy,
     });
-    updateCreditDelivery(invoice, invoiceBalanceCents(invoice));
+    updateInvoiceBalance(invoice, invoiceBalanceCents(invoice));
     return advanceView(records, invoice);
   });
 }

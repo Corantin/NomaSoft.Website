@@ -45,49 +45,77 @@ function fixture() {
       { id: project, customerId: 'baba-legal', model: 'Hourly', hourlyRateCents: 7000 },
     ],
   };
+  state.standalone = [];
+  let boardVersion = 'test';
+  const boardSnapshot = () =>
+    JSON.stringify({
+      customers: [],
+      charges: [],
+      payments: state.standalone,
+      engagements: state.engagements,
+      version: boardVersion,
+    });
+
+  const redis = {
+    redisCommand: async ([command, key, ...args]) => {
+      if (command === 'GET') {
+        if (key.startsWith('nomasoft:crm:board:')) return boardSnapshot();
+        return key.includes(':draft:') ? (drafts.get(key) ?? null) : raw;
+      }
+      if (command === 'ZREVRANGE') {
+        return [...(draftIndexes.get(key) ?? [])]
+          .sort((a, b) => b[1] - a[1])
+          .map(([id]) => id);
+      }
+      if (command === 'MGET')
+        return [key, ...args].map((draftKey) => drafts.get(draftKey) ?? null);
+      const [keyCount, recordKey, previous, next] = args;
+      if (command === 'EVAL' && keyCount === 2) {
+        const [, draftKey, indexKey, current, value, now, id] = args;
+        assert.match(draftKey, /:draft:[a-f0-9]{64}$/);
+        assert.match(indexKey, /:drafts:\{[a-f0-9]{64}\}$/);
+        assert.equal(draftKey, indexKey + ':draft:' + id);
+        if (current !== (drafts.get(draftKey) ?? '')) return 0;
+        drafts.set(draftKey, value);
+        if (!draftIndexes.has(indexKey)) draftIndexes.set(indexKey, new Map());
+        draftIndexes.get(indexKey).set(id, now);
+        return 1;
+      }
+      if (recordKey.startsWith('nomasoft:crm:board:')) {
+        if (previous !== boardSnapshot()) return 0;
+        const board = JSON.parse(next);
+        state.standalone = board.payments;
+        boardVersion = board.version;
+        return 1;
+      }
+      if (previous !== raw) return 0;
+      raw = next;
+      return 1;
+    },
+  };
+  const billingRecords = load('lib/crm/billing-records.ts', {
+    'server-only': {},
+    './redis': redis,
+  });
+  const crmModel = load('lib/crm/model.ts');
+  const hours = { readTrackedHours: async () => state.entries };
+  const board = load('lib/crm/board-store.ts', {
+    'server-only': {},
+    './model': crmModel,
+    './hours': hours,
+    './redis': redis,
+    './billing-records': billingRecords,
+  });
   const billing = load('lib/crm/billing-store.ts', {
     'server-only': {},
     './billing-model': model,
     './invoice-draft-link': draftLink,
     './identity': { ...identity, authSecret: () => 'billing-test-secret' },
-    './model': { coveredMinutesByEntry: () => new Map() },
-    './board-store': {
-      crmRecords: async () => ({
-        customers: [],
-        charges: [],
-        payments: [],
-        engagements: state.engagements,
-      }),
-    },
-    './hours': { readTrackedHours: async () => state.entries },
-    './redis': {
-      redisCommand: async ([command, key, ...args]) => {
-        if (command === 'GET')
-          return key.includes(':draft:') ? (drafts.get(key) ?? null) : raw;
-        if (command === 'ZREVRANGE') {
-          return [...(draftIndexes.get(key) ?? [])]
-            .sort((a, b) => b[1] - a[1])
-            .map(([id]) => id);
-        }
-        if (command === 'MGET')
-          return [key, ...args].map((draftKey) => drafts.get(draftKey) ?? null);
-        const [keyCount, , previous, next] = args;
-        if (command === 'EVAL' && keyCount === 2) {
-          const [, draftKey, indexKey, current, value, now, id] = args;
-          assert.match(draftKey, /:draft:[a-f0-9]{64}$/);
-          assert.match(indexKey, /:drafts:\{[a-f0-9]{64}\}$/);
-          assert.equal(draftKey, indexKey + ':draft:' + id);
-          if (current !== (drafts.get(draftKey) ?? '')) return 0;
-          drafts.set(draftKey, value);
-          if (!draftIndexes.has(indexKey)) draftIndexes.set(indexKey, new Map());
-          draftIndexes.get(indexKey).set(id, now);
-          return 1;
-        }
-        if (previous !== raw) return 0;
-        raw = next;
-        return 1;
-      },
-    },
+    './model': crmModel,
+    './board-store': board,
+    './billing-records': billingRecords,
+    './hours': hours,
+    './redis': redis,
   });
   const profile = {
     ...model.defaultIssuer('nomasoft-inc'),
@@ -119,6 +147,8 @@ function fixture() {
   }
   return {
     billing,
+    board,
+    crmModel,
     model,
     identity,
     state,
@@ -372,6 +402,108 @@ test('customer invoice links require a valid signature, show the selected balanc
     interacUrl: '',
   });
   assert.equal(await billing.readPublicInvoice(token), null);
+});
+
+test('project payments reconcile an invoice and keep the original customer link', async () => {
+  const { billing, board, crmModel, model, update, issue, state } = fixture();
+  const { revision } = await billing.saveIssuerSettings(admin, update);
+  const invoice = await billing.issueInvoice(admin, {
+    ...issue,
+    issuerRevision: revision,
+    language: 'en',
+  });
+  const delivery = await billing.saveInvoiceDelivery(admin, {
+    invoiceId: invoice.id,
+    revision: '',
+    enabled: true,
+    balanceCents: invoice.totalCents,
+    interacUrl: 'https://etransfer.interac.ca/payment-request/sample',
+  });
+  state.entries.push({ id: 'new-work', engagementId: project, minutes: 60 });
+  const first = {
+    id: randomUUID(),
+    engagementId: project,
+    invoiceId: invoice.id,
+    invoiceRevision: delivery.revision,
+    date: invoice.issuedOn,
+    cents: 10000,
+    reference: 'Part 1',
+  };
+  await assert.rejects(billing.recordInvoicePayment(nonAdmin, first), { status: 403 });
+  await assert.rejects(
+    billing.recordInvoicePayment(admin, { ...first, cents: invoice.totalCents + 1 }),
+    { status: 409 },
+  );
+  await billing.recordInvoicePayment(admin, first);
+  await billing.recordInvoicePayment(admin, first);
+  const partial = await billing.getInvoiceDelivery(admin, invoice.id);
+  assert.equal(partial.balanceCents, invoice.totalCents - first.cents);
+  assert.equal(partial.paymentStatus, 'partial');
+  assert.equal(partial.interacUrl, '');
+  assert.equal(partial.customerUrl, delivery.customerUrl);
+  assert.equal((await board.crmRecords()).payments.length, 1);
+  assert.equal((await board.crmRecords()).payments[0].coveredHours, undefined);
+  await assert.rejects(
+    billing.recordInvoicePayment(admin, { ...first, id: randomUUID() }),
+    { status: 409 },
+  );
+
+  const final = {
+    ...first,
+    id: randomUUID(),
+    invoiceRevision: partial.revision,
+    cents: partial.balanceCents,
+  };
+  const results = await Promise.allSettled([
+    billing.recordInvoicePayment(admin, final),
+    billing.recordInvoicePayment(admin, { ...final, id: randomUUID() }),
+  ]);
+  assert.equal(results.filter(({ status }) => status === 'fulfilled').length, 1);
+  const paid = await billing.getInvoiceDelivery(admin, invoice.id);
+  assert.equal(paid.balanceCents, 0);
+  assert.equal(paid.paymentStatus, 'settled');
+  assert.equal(paid.customerUrl, delivery.customerUrl);
+  const records = await board.crmRecords();
+  assert.equal(records.payments.length, 2);
+  assert.deepEqual(records.payments[1].coveredHours, [{ id: 'work-1', minutes: 1440 }]);
+  assert.equal(
+    crmModel.projectHours(records.engagements[0], state.entries, records.payments)
+      .unpaidMinutes,
+    60,
+  );
+  assert.equal(records.payments[1].actor, undefined);
+  assert.equal(records.payments[1].invoiceRevision, undefined);
+  const { default: CustomerPage } = load('app/pay/[token]/page.tsx', {
+    '@/lib/crm/billing-model': model,
+    '@/lib/crm/billing-store': billing,
+    '@/app/crm/brand': { CrmBrand: () => null },
+    '@/app/crm/billing/invoices/[id]/document': invoiceDocument(model),
+    '@/lib/crm/invoice-copy': load('lib/crm/invoice-copy.ts'),
+    '@/app/crm/workspace.css': {},
+    '@/app/crm/billing/billing.css': {},
+  });
+  const token = new URL(paid.customerUrl).pathname.split('/').at(-1);
+  const markup = renderToStaticMarkup(await CustomerPage({ params: { token } }));
+  assert.match(markup, /Paid/);
+  assert.match(markup, /\$0\.00 CAD/);
+  assert.doesNotMatch(markup, /Pay with Interac|Make a payment/);
+  const standalone = await board.crmRecords({
+    action: 'payment',
+    payment: {
+      id: randomUUID(),
+      engagementId: project,
+      date: invoice.issuedOn,
+      cents: 7000,
+      reference: '',
+    },
+  });
+  assert.equal(standalone.payments.length, 3);
+  assert.equal(state.standalone.length, 1);
+  assert.equal(
+    crmModel.projectHours(standalone.engagements[0], state.entries, standalone.payments)
+      .unpaidMinutes,
+    0,
+  );
 });
 
 function loadInvoiceEmail(model, billing) {
@@ -643,7 +775,18 @@ test('issued invoices can be edited without changing totals and voiding revokes 
 });
 
 test('MCP billing discovery and calls use the authenticated actor', async () => {
-  const { billing, model, identity, update, issue } = fixture();
+  const { billing, board, crmModel, model, identity, update, issue } = fixture();
+  const boardHandler = load('lib/crm/handlers/board.ts', {
+    '@/lib/crm/board-store': board,
+    '@/lib/crm/model': crmModel,
+    '@/lib/crm/billing-store': billing,
+    '@/lib/crm/hours': { HoursUnavailable: class extends Error {} },
+    '@/lib/crm/redis': {
+      projectTaskKey: (id) => id,
+      redisPipeline: async (commands) => commands.map(() => []),
+    },
+    '@/lib/crm/task': load('lib/crm/task.ts'),
+  });
   const tools = load('lib/mcp/tools.ts', {
     '@/lib/mcp/oauth': { issuer: 'https://nomasoft.dev' },
     '@/lib/crm/billing-model': model,
@@ -653,7 +796,7 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
     '@/lib/crm/model': load('lib/crm/model.ts'),
     '@/lib/crm/task': load('lib/crm/task.ts'),
     '@/lib/crm/note': load('lib/crm/note.ts'),
-    '@/lib/crm/handlers/board': {},
+    '@/lib/crm/handlers/board': boardHandler,
     '@/lib/crm/handlers/tasks': {},
     '@/lib/crm/handlers/hours': {},
     '@/lib/crm/handlers/notes': {},
@@ -794,6 +937,29 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
   });
   assert.equal(list.result.structuredContent.items[0].id, invoice.id);
   assert.equal(list.result.structuredContent.nextOffset, null);
+  const recordPayment = {
+    name: 'crm_record_payment',
+    arguments: {
+      payment: {
+        id: randomUUID(),
+        engagementId: project,
+        invoiceId: invoice.id,
+        invoiceRevision: invoice.delivery.revision,
+        date: invoice.issuedOn,
+        cents: invoice.totalCents,
+        reference: 'MCP reconciliation',
+      },
+    },
+  };
+  const forbidden = await call(nonAdmin, 'tools/call', recordPayment);
+  assert.equal(forbidden.result.isError, true);
+  const paymentResponse = await call(admin, 'tools/call', recordPayment);
+  assert.equal(paymentResponse.result.isError, false);
+  assert.equal(
+    paymentResponse.result.structuredContent.payments[0].invoiceId,
+    invoice.id,
+  );
+  assert.equal((await billing.getInvoiceDelivery(admin, invoice.id)).balanceCents, 0);
   const badEmail = await call(admin, 'tools/call', {
     name: 'crm_send_invoice_email',
     arguments: {

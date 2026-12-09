@@ -7,8 +7,10 @@ import {
   command,
   coveredMinutesByEntry,
   type Board,
+  type Payment,
 } from './model';
 import { readTrackedHours } from './hours';
+import { readInvoicePayments } from './billing-records';
 import { projectTaskKey, redisCommand } from './redis';
 
 type Records = Pick<
@@ -86,7 +88,12 @@ function put<T extends { id: string }>(list: T[], row: T) {
   if (index < 0) list.push(row);
   else list[index] = row;
 }
-async function change(records: Records, cmd: Change, loadHours: typeof readTrackedHours) {
+async function change(
+  records: Records,
+  cmd: Change,
+  loadHours: typeof readTrackedHours,
+  linkedPayments: Payment[],
+) {
   if ('version' in cmd && cmd.version !== records.version) throw new BoardConflict();
   const project = (id: string) => {
     const found = records.engagements.find((row) => row.id === id);
@@ -131,11 +138,16 @@ async function change(records: Records, cmd: Change, loadHours: typeof readTrack
       break;
     case 'payment': {
       const { id, model } = project(cmd.payment.engagementId);
+      if (cmd.payment.invoiceId || linkedPayments.some(({ id }) => id === cmd.payment.id))
+        throw new BoardConflict();
       if (records.payments.some((row) => row.id === cmd.payment.id)) return false;
       if (!acceptsPayments(model)) throw new InvalidBillingModel();
       const payment: Board['payments'][number] = { ...cmd.payment };
       if (billsByTime(model)) {
-        const covered = coveredMinutesByEntry(id, records.payments);
+        const covered = coveredMinutesByEntry(id, [
+          ...records.payments,
+          ...linkedPayments,
+        ]);
         payment.coveredHours = (await loadHours())
           .filter(
             (entry) =>
@@ -156,12 +168,15 @@ export async function crmRecords(cmd?: Change): Promise<Records> {
   let hours: ReturnType<typeof readTrackedHours> | undefined;
   const loadHours = () => (hours ??= readTrackedHours());
   for (let attempt = 0; attempt < 4; attempt++) {
-    const raw = await snapshot();
+    const [raw, linked] = await Promise.all([snapshot(), readInvoicePayments()]);
     const records: Records = JSON.parse(raw);
     if (await migrateActions(raw, records)) continue;
-    if (!cmd || !(await change(records, cmd, loadHours))) return records;
-    if (await redisCommand(['EVAL', compareAndSet, 1, key, raw, JSON.stringify(records)]))
-      return records;
+    if (
+      !cmd ||
+      !(await change(records, cmd, loadHours, linked)) ||
+      (await redisCommand(['EVAL', compareAndSet, 1, key, raw, JSON.stringify(records)]))
+    )
+      return { ...records, payments: [...records.payments, ...linked] };
   }
   throw new BoardConflict();
 }

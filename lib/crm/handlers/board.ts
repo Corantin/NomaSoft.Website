@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { command, installmentTotals } from '@/lib/crm/model';
+import { BillingError, recordInvoicePayment } from '@/lib/crm/billing-store';
 import { HoursUnavailable } from '@/lib/crm/hours';
 import { redisPipeline, projectTaskKey } from '@/lib/crm/redis';
 import { taskProgress } from '@/lib/crm/task';
@@ -11,9 +12,15 @@ import {
 } from '@/lib/crm/board-store';
 import { z } from 'zod/v4';
 
-async function boardResponse(cmd?: Exclude<z.infer<typeof command>, { action: 'work' }>) {
+async function boardResponse(
+  cmd?: Exclude<z.infer<typeof command>, { action: 'work' }>,
+  billingActor?: () => Promise<string | null>,
+) {
   try {
-    const board = { ...(await crmRecords(cmd)), progress: {} };
+    const linked = cmd?.action === 'payment' && cmd.payment.invoiceId;
+    if (linked && cmd?.action === 'payment')
+      await recordInvoicePayment(await billingActor?.(), cmd.payment);
+    const board = { ...(await crmRecords(linked ? undefined : cmd)), progress: {} };
     try {
       const ids: string[] = board.engagements.map((e: { id: string }) => e.id);
       const lists = await redisPipeline(ids.map((id) => ['HVALS', projectTaskKey(id)]));
@@ -44,6 +51,8 @@ async function boardResponse(cmd?: Exclude<z.infer<typeof command>, { action: 'w
       },
     );
   } catch (error) {
+    if (error instanceof BillingError)
+      return NextResponse.json({ error: error.message }, { status: error.status });
     if (error instanceof BoardConflict)
       return NextResponse.json({ error: 'The board changed.' }, { status: 409 });
     if (error instanceof HoursUnavailable)
@@ -73,7 +82,10 @@ async function boardResponse(cmd?: Exclude<z.infer<typeof command>, { action: 'w
 export async function GET() {
   return boardResponse();
 }
-export async function POST(req: NextRequest) {
+export async function POST(
+  req: NextRequest,
+  billingActor?: () => Promise<string | null>,
+) {
   // Cross-origin browser scripts cannot send this header without a successful CORS preflight.
   if (
     req.headers.get('x-nomasoft-crm') !== '1' ||
@@ -92,5 +104,14 @@ export async function POST(req: NextRequest) {
     );
   if (data.data.action === 'work')
     return NextResponse.json({ error: 'Reload the CRM to log hours.' }, { status: 409 });
-  return boardResponse(data.data);
+  if (
+    data.data.action === 'payment' &&
+    !data.data.payment.invoiceId &&
+    data.data.payment.invoiceRevision !== undefined
+  )
+    return NextResponse.json(
+      { error: 'An invoice revision requires an invoice.' },
+      { status: 400 },
+    );
+  return boardResponse(data.data, billingActor);
 }

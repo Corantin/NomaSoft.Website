@@ -42,7 +42,10 @@ export default async function CustomerInvoicePage({
           aria-label={french ? 'Paiement de la facture' : 'Invoice payment'}
         >
           <div>
-            <p>{french ? 'Solde à payer' : 'Balance due'}</p>
+            {balanceCents === 0 && (
+              <span className="crm-invoice-paid-tag">{copy.paid}</span>
+            )}
+            <p>{copy.balance}</p>
             <strong>
               {amount} {invoice.profile.currency}
             </strong>

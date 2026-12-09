@@ -78,6 +78,8 @@ export const payment = z.object({
   date,
   cents: z.number().int().positive().max(10000000000),
   reference: short,
+  invoiceId: id.optional(),
+  invoiceRevision: z.union([z.literal(''), z.uuid()]).optional(),
 });
 export const edit = z.object({
   action: z.literal('save'),
@@ -173,7 +175,10 @@ export function projectHours(
     );
   } else {
     // Older payments did not record which time entries they covered.
-    const paidCents = projectPayments.reduce((sum, payment) => sum + payment.cents, 0);
+    const paidCents = projectPayments.reduce(
+      (sum, payment) => sum + (payment.invoiceId ? 0 : payment.cents),
+      0,
+    );
     if (!paidCents || !totalMinutes) paidMinutes = 0;
     else if (project.hourlyRateCents)
       paidMinutes = Math.min(

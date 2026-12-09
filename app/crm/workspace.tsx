@@ -29,7 +29,8 @@ import CrmNavigation from './navigation';
 import ProjectTasks from './project-tasks';
 import ProjectLinks from './project-links';
 import ProjectNotes from './project-notes';
-import ProjectInvoices from './project-invoices';
+import ProjectInvoices, { useProjectInvoices } from './project-invoices';
+import ProjectPaymentForm from './project-payment-form';
 import AgreementLedger from './agreement-ledger';
 import { supportsInvoice } from '@/lib/crm/billing-model';
 import {
@@ -222,6 +223,7 @@ export default function Workspace({ currentMember, billingAccess = false }: { cu
   const [active, setActive] = useState(''),
     [draft, setDraft] = useState<Draft | null>(null),
     [pay, setPay] = useState('');
+  const projectInvoices = useProjectInvoices(billingAccess ? active : '', board?.payments.length ?? 0, pay);
   const [logTimeProject, setLogTimeProject] = useState('');
   useEffect(() => {
     const syncUrl = () => {
@@ -327,19 +329,22 @@ export default function Workspace({ currentMember, billingAccess = false }: { cu
         return send(payload);
       }
       let res = await sendWithSession(body);
+      const action = (body as { action?: string } | undefined)?.action;
       const conflict = !!body && res.status === 409;
+      const paymentError = conflict && action === 'payment'
+        ? (await res.json().catch(() => null))?.error
+        : undefined;
       if (conflict) res = await sendWithSession();
       const data = await res.json();
       if (!res.ok) throw Error(data.error || 'Unable to open the board.');
       const board = lastSnapshot.current;
       lastSnapshot.current = data;
       setBoard(data);
-      const action = (body as { action?: string } | undefined)?.action;
       if (!body || conflict || action === 'payment' || action === 'save') refreshHours();
       if (conflict && board) {
         setDraft((current) => refreshDraft(current, board, data));
         setMove((current) => refreshDraft(current, board, data));
-        setError('Board refreshed. Review the latest details before saving.');
+        setError(paymentError || 'Board refreshed. Review the latest details before saving.');
         return false;
       }
       return true;
@@ -1079,7 +1084,7 @@ export default function Workspace({ currentMember, billingAccess = false }: { cu
               onProgress={updateProgress}
             />
             <ProjectNotes key={'notes-' + selected.id} id={selected.id} />
-            {billingAccess && <ProjectInvoices key={'invoices-' + selected.id} projectId={selected.id} />}
+            {billingAccess && <ProjectInvoices {...projectInvoices} />}
             <h3>Contact</h3>
             <p>
               {client.contact || 'No contact assigned'}{' '}
@@ -1120,49 +1125,20 @@ export default function Workspace({ currentMember, billingAccess = false }: { cu
                   ))}
                 {acceptsPayments(selected.model) &&
                   (pay ? (
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        const f = new FormData(e.currentTarget);
-                        if (
-                          await request({
-                            action: 'payment',
-                            payment: {
-                              id: pay,
-                              engagementId: selected.id,
-                              date: f.get('date'),
-                              cents: Math.round(Number(f.get('amount')) * 100),
-                              reference: f.get('reference'),
-                            },
-                          })
-                        )
-                          setPay('');
+                    <ProjectPaymentForm
+                      key={selected.id + pay}
+                      id={pay}
+                      projectId={selected.id}
+                      invoices={projectInvoices.invoices}
+                      loading={projectInvoices.loading}
+                      busy={busy}
+                      billingAccess={billingAccess}
+                      coversProjectTime={billsByTime(selected.model)}
+                      cancel={() => setPay('')}
+                      save={async (payment) => {
+                        if (await request({ action: 'payment', payment })) setPay('');
                       }}
-                    >
-                      <div className="crm-pair">
-                        <Field label="Amount (CAD)">
-                          <input
-                            required
-                            name="amount"
-                            type="number"
-                            min=".01"
-                            step=".01"
-                          />
-                        </Field>
-                        <Field label="Payment date">
-                          <input required name="date" type="date" />
-                        </Field>
-                      </div>
-                      <Field label="Payment reference">
-                        <input name="reference" />
-                      </Field>
-                      {billsByTime(selected.model) && (
-                        <p>Saving marks all time already logged on this project as paid.</p>
-                      )}
-                      <button className="crm-secondary" disabled={busy}>
-                        Save payment
-                      </button>
-                    </form>
+                    />
                   ) : (
                     <button
                       className="crm-secondary"

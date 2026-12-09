@@ -448,10 +448,10 @@ export const crmTools = [
   ),
   tool(
     'crm_record_payment',
-    'Record a payment in CAD cents. For hourly and prepaid-hours projects, mark the hours already logged on that project as paid. Reuse its UUID on retry.',
+    'Record a payment in CAD cents. To apply it to an invoice, include its invoiceId and invoiceRevision from crm_list_invoices as returned in deliveryRevision. A full payment closes the balance, and a partial payment leaves the remainder due. Unlinked payments retain standard project time coverage. Reuse the same payment UUID on retry.',
     receive.omit({ action: true }),
     false,
-    (a) => board.POST(request('', { ...a, action: 'payment' })),
+    (a, actor) => board.POST(request('', { ...a, action: 'payment' }), async () => actor),
   ),
   tool(
     'crm_list_tasks',

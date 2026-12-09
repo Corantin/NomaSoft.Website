@@ -1,5 +1,6 @@
 import {
   invoiceCreditCents,
+  invoiceBalanceCents,
   invoiceDetails,
   type Invoice,
   type InvoiceDraft,
@@ -22,6 +23,7 @@ export default function InvoiceDocument({
   });
   const money = (cents: number) => formatter.format(cents / 100);
   const issued = 'number' in invoice ? invoice : undefined;
+  const paid = issued && !issued.voidedAt && invoiceBalanceCents(issued) === 0;
   const editedAt = issued?.edits?.at(-1)?.at;
   const creditCents = issued ? invoiceCreditCents(issued) : 0;
   const taxNote = copy.taxes[input.taxTreatment];
@@ -41,6 +43,11 @@ export default function InvoiceDocument({
           <div>
             <h1>{copy.title}</h1>
             <strong>{issued ? issued.number : copy.draft}</strong>
+            {paid && (
+              <p>
+                <strong>{copy.paid}</strong>
+              </p>
+            )}
             {issued?.voidedAt && (
               <p>
                 <strong>{language === 'fr' ? 'Annulée' : 'Void'}</strong>
@@ -145,6 +152,14 @@ export default function InvoiceDocument({
                 </dd>
               </div>
             </>
+          )}
+          {paid && (
+            <div>
+              <dt>{copy.balance}</dt>
+              <dd>
+                {money(0)} {profile.currency}
+              </dd>
+            </div>
           )}
         </dl>
         <section>

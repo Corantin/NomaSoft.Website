@@ -1,5 +1,5 @@
 import { z } from 'zod/v4';
-import type { Engagement } from './model';
+import type { Engagement, Payment } from './model';
 
 export function supportsInvoice(model: Engagement['model']) {
   return model === 'Hourly' || model === 'Fixed installments';
@@ -252,6 +252,7 @@ export type Invoice = {
   advanceCents?: number;
   advanceApplications?: AdvanceApplication[];
   advanceRefunds?: AdvanceRefund[];
+  payments?: (Payment & { actor: string; recordedAt: string })[];
   balanceHistory?: { at: string; actor: string; balanceCents: number }[];
   delivery?: InvoiceDelivery;
   publication?: { recipient: string | null; deliveryRevision: string };
