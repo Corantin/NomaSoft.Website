@@ -12,6 +12,7 @@ import {
   ArrowRight,
   CalendarDays,
   Clock,
+  DollarSign,
   Hourglass,
   Wallet,
   ListChecks,
@@ -398,9 +399,18 @@ export default function Workspace({ currentMember, billingAccess = false }: { cu
       totals.unpaid += summary?.unpaidMinutes ?? 0;
       if (summary?.unpaidMinutes === null && billsByTime(project.model))
         totals.hasUnknownUnpaid = true;
+      totals.unpaidCents += summary?.unpaidCents ?? 0;
+      if (summary?.unpaidCents == null && billsByTime(project.model))
+        totals.hasUnknownUnpaidCents = true;
       return totals;
     },
-    { logged: 0, unpaid: 0, hasUnknownUnpaid: false },
+    {
+      logged: 0,
+      unpaid: 0,
+      hasUnknownUnpaid: false,
+      unpaidCents: 0,
+      hasUnknownUnpaidCents: false,
+    },
   );
   const received = payments.reduce(
     (sum, payment) => sum + (openIds.has(payment.engagementId) ? payment.cents : 0),
@@ -431,6 +441,18 @@ export default function Workspace({ currentMember, billingAccess = false }: { cu
         ? 'Some older payments have unknown hour coverage'
         : undefined,
       Icon: Hourglass,
+      tone: 'peach',
+    },
+    {
+      label: 'Unpaid $',
+      value:
+        hours && (!openHours.hasUnknownUnpaidCents || openHours.unpaidCents)
+          ? (openHours.hasUnknownUnpaidCents ? '≥ ' : '') + money(openHours.unpaidCents)
+          : '—',
+      title: openHours.hasUnknownUnpaidCents
+        ? 'Value of unpaid logged time. Some projects are missing a confirmed rate or payment coverage.'
+        : 'Unpaid logged time valued at confirmed hourly rates, in CAD.',
+      Icon: DollarSign,
       tone: 'peach',
     },
     { label: 'Payments received', value: money(received), Icon: Wallet, tone: 'mint' },

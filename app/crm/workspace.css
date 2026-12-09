@@ -135,9 +135,9 @@
 }
 .crm-insights {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
-  flex: 0 1 720px;
+  flex: 0 1 880px;
   margin-inline: auto;
 }
 .crm-insight {
@@ -181,10 +181,15 @@
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-@media (max-width: 1160px) {
+@media (max-width: 1320px) {
   .crm-insights {
     flex: 0 0 100%;
     order: 1;
+  }
+}
+@media (max-width: 850px) {
+  .crm-insights {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 @media (max-width: 650px) {

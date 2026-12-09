@@ -493,7 +493,7 @@ export const crmTools = [
   ),
   tool(
     'crm_hours_summary',
-    'Read total logged minutes by project ID across all team members, including projects with zero time. Set includeUnpaid to return totalMinutes, paidMinutes, and unpaidMinutes per project. Paid and unpaid minutes can be null when payment coverage is unknown or does not apply.',
+    'Read total logged minutes by project ID across all team members, including projects with zero time. Set includeUnpaid to return totalMinutes, paidMinutes, unpaidMinutes, and unpaidCents (unpaid logged time valued at confirmed hourly rates, in CAD). Paid and unpaid minutes can be null when payment coverage is unknown or does not apply. Unpaid cents can also be null when the hourly rate is unknown.',
     z.object({ includeUnpaid: z.boolean().optional() }),
     true,
     ({ includeUnpaid }) =>

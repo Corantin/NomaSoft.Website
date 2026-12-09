@@ -149,6 +149,7 @@ export type ProjectHours = {
   totalMinutes: number;
   paidMinutes: number | null;
   unpaidMinutes: number | null;
+  unpaidCents: number | null;
 };
 export function coveredMinutesByEntry(projectId: string, payments: readonly Payment[]) {
   const covered = new Map<string, number>();
@@ -171,7 +172,7 @@ export function projectHours(
   );
   let paidMinutes: number | null = null;
   if (!billsByTime(project.model)) {
-    return { totalMinutes, paidMinutes: null, unpaidMinutes: null };
+    return { totalMinutes, paidMinutes: null, unpaidMinutes: null, unpaidCents: null };
   }
   if (projectPayments.some((payment) => payment.coveredHours !== undefined)) {
     const covered = coveredMinutesByEntry(project.id, projectPayments);
@@ -192,11 +193,15 @@ export function projectHours(
         Math.round((paidCents * 60) / project.hourlyRateCents),
       );
   }
-  return {
-    totalMinutes,
-    paidMinutes,
-    unpaidMinutes: paidMinutes === null ? null : totalMinutes - paidMinutes,
-  };
+  const unpaidMinutes = paidMinutes === null ? null : totalMinutes - paidMinutes;
+  const rateCents = project.hourlyRateCents;
+  const unpaidCents =
+    unpaidMinutes === 0
+      ? 0
+      : unpaidMinutes !== null && rateCents
+        ? Math.round((unpaidMinutes * rateCents) / 60)
+        : null;
+  return { totalMinutes, paidMinutes, unpaidMinutes, unpaidCents };
 }
 export function acceptsPayments(model: Engagement['model']) {
   return model !== 'Undecided' && model !== 'Exchange';

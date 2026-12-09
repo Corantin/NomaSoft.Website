@@ -529,7 +529,13 @@ test('project payments reconcile an invoice and keep the original customer link'
   assert.doesNotMatch(reopenedMarkup, />Paid</);
   const remaining = await board.crmRecords();
   assert.deepEqual(remaining.payments.map(({ id }) => id), [final.id]);
-  assert.equal(crmModel.projectHours(remaining.engagements[0], state.entries, remaining.payments).unpaidMinutes, 1500);
+  const projectWithRate = remaining.engagements[0];
+  const reopenedHours = crmModel.projectHours(projectWithRate, state.entries, remaining.payments);
+  assert.equal(reopenedHours.unpaidMinutes, 1500);
+  assert.equal(reopenedHours.unpaidCents, 175000);
+  const unrated = { ...projectWithRate, hourlyRateCents: null };
+  assert.equal(crmModel.projectHours(unrated, state.entries, remaining.payments).unpaidCents, null);
+  assert.equal(crmModel.projectHours(unrated, [], []).unpaidCents, 0);
   await assert.rejects(billing.recordInvoicePayment(admin, first), { status: 409 });
   await billing.recordInvoicePayment(admin, {
     ...first,
