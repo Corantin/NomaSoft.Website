@@ -64,10 +64,8 @@ function fixture() {
       redisCommand: async ([command, key, ...args]) => {
         if (command === 'GET')
           return key.includes(':draft:') ? (drafts.get(key) ?? null) : raw;
-        if (command === 'ZREVRANGEBYSCORE') {
-          const now = Number(args[1].slice(1));
+        if (command === 'ZREVRANGE') {
           return [...(draftIndexes.get(key) ?? [])]
-            .filter(([, expiry]) => expiry > now)
             .sort((a, b) => b[1] - a[1])
             .map(([id]) => id);
         }
@@ -75,15 +73,14 @@ function fixture() {
           return [key, ...args].map((draftKey) => drafts.get(draftKey) ?? null);
         const [keyCount, , previous, next] = args;
         if (command === 'EVAL' && keyCount === 2) {
-          const [, draftKey, indexKey, value, ttl, now, expiry, id] = args;
+          const [, draftKey, indexKey, current, value, now, id] = args;
           assert.match(draftKey, /:draft:[a-f0-9]{64}$/);
           assert.match(indexKey, /:drafts:\{[a-f0-9]{64}\}$/);
           assert.equal(draftKey, indexKey + ':draft:' + id);
-          assert.equal(ttl, 7 * 24 * 60 * 60);
-          assert.equal(expiry - now, ttl * 1000);
+          if (current !== (drafts.get(draftKey) ?? '')) return 0;
           drafts.set(draftKey, value);
           if (!draftIndexes.has(indexKey)) draftIndexes.set(indexKey, new Map());
-          draftIndexes.get(indexKey).set(id, expiry);
+          draftIndexes.get(indexKey).set(id, now);
           return 1;
         }
         if (previous !== raw) return 0;
@@ -559,6 +556,8 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
     'crm_list_invoices',
     'crm_get_invoice',
     'crm_preview_invoice',
+    'crm_save_invoice_draft',
+    'crm_get_invoice_draft',
     'crm_issue_invoice',
     'crm_edit_invoice',
     'crm_void_invoice',
@@ -625,7 +624,8 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
     draft.previewUrl,
     /^https:\/\/nomasoft\.dev\/crm\/invoice-drafts\/[a-f0-9]{64}$/,
   );
-  assert.ok(Date.parse(draft.previewExpiresAt) > Date.now());
+  assert.equal(draft.draftUrl, draft.previewUrl + '?edit=1');
+  assert.equal(draft.previewExpiresAt, undefined);
   assert.equal(await billing.getInvoice(admin, payload.requestId), null);
 
   const overview = await call(admin, 'tools/call', {
@@ -633,11 +633,18 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
     arguments: {},
   });
   assert.equal(overview.result.structuredContent.drafts[0].previewUrl, draft.previewUrl);
+  assert.equal(overview.result.structuredContent.drafts[0].draftUrl, draft.draftUrl);
+  const reopened = await call(admin, 'tools/call', {
+    name: 'crm_get_invoice_draft',
+    arguments: { draftId: draft.draftId },
+  });
+  assert.deepEqual(reopened.result.structuredContent, draft);
   const issued = await call(admin, 'tools/call', {
     name: 'crm_issue_invoice',
     arguments: {
       ...draft.input,
       requestId: payload.requestId,
+      draftId: draft.draftId,
       previewRevision: draft.previewRevision,
       expectedSubtotalCents: draft.subtotalCents,
       confirmed: true,
@@ -724,16 +731,56 @@ test('invoice draft links open a private printable snapshot without reserving a 
   );
   assert.equal(draftLink.invoiceDraftLogin('https://example.com'), null);
   assert.equal(draftLink.invoiceDraftLogin(id).destination, preview.previewPath);
+  assert.equal(draftLink.invoiceDraftLogin(id, true).destination, preview.draftPath);
+  await assert.rejects(
+    DraftPage({ params: { id }, searchParams: { edit: '1' } }),
+    /invoiceDraftEdit=1/,
+  );
   session = admin;
   state.entries[0].minutes = 1440;
-  await billing.issueInvoice(admin, {
+  const edited = await billing.previewInvoice(admin, {
     ...data,
-    previewRevision: preview.previewRevision,
+    draftId: id,
+    draftRevision: preview.previewRevision,
+    customerAddress: 'New address from the UI',
   });
+  assert.equal(edited.draftId, id);
+  assert.equal(edited.previewPath, preview.previewPath);
+  assert.notEqual(edited.previewRevision, preview.previewRevision);
+  assert.equal((await billing.getBillingOverview(admin)).drafts.length, 1);
+  assert.equal(
+    (await billing.getOpenInvoiceDraft(admin, id)).input.customerAddress,
+    'New address from the UI',
+  );
+  await assert.rejects(
+    billing.previewInvoice(admin, {
+      ...data,
+      draftId: id,
+      draftRevision: preview.previewRevision,
+      customerAddress: 'Stale edit',
+    }),
+    { status: 409 },
+  );
+  await assert.rejects(
+    billing.issueInvoice(admin, {
+      ...data,
+      draftId: id,
+      previewRevision: preview.previewRevision,
+    }),
+    { status: 409 },
+  );
+  const invoice = await billing.issueInvoice(admin, {
+    ...data,
+    ...edited.input,
+    draftId: id,
+    previewRevision: edited.previewRevision,
+  });
+  assert.equal(invoice.number, 'NS-0001');
+  assert.equal(await billing.getOpenInvoiceDraft(admin, id), null);
   const afterIssue = await billing.getBillingOverview(admin);
   assert.equal(afterIssue.drafts.length, 0);
   assert.equal(afterIssue.invoices.length, 1);
-  // A stale index entry is harmless if its snapshot has expired.
+  // A stale index entry is harmless if its snapshot is gone.
   drafts.clear();
   assert.equal((await billing.getBillingOverview(admin)).drafts.length, 0);
   await assert.rejects(DraftPage({ params: { id } }), /not found/);

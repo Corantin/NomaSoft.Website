@@ -179,8 +179,14 @@ export const previewInvoiceInput = z.object({
 });
 
 const previewRevision = z.string().regex(/^[a-f0-9]{64}$/);
+export const saveInvoiceDraftInput = previewInvoiceInput.extend({
+  draftId: previewRevision.optional(),
+  draftRevision: previewRevision.optional(),
+});
+
 export const issueInvoiceInput = previewInvoiceInput.extend({
   requestId: z.uuid(),
+  draftId: previewRevision.optional(),
   expectedSubtotalCents: z.number().int().positive(),
   previewRevision: previewRevision.optional(),
 });
@@ -268,6 +274,15 @@ export type InvoiceDraft = Pick<
   | 'totalCents'
 > & {
   input: z.infer<typeof previewInvoiceInput>;
+};
+
+export type SavedInvoiceDraft = InvoiceDraft & {
+  draftId: string;
+  previewRevision: string;
+  previewPath: string;
+  draftPath: string;
+  updatedAt: string;
+  previewExpiresAt?: string;
 };
 
 export function invoiceCreditCents(invoice: Invoice) {

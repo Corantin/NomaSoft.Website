@@ -8,7 +8,7 @@ import {
   confirmedInvoiceInput,
   editInvoiceInput,
   invoiceDetails,
-  previewInvoiceInput,
+  saveInvoiceDraftInput,
   refundAdvanceInput,
   invoiceDocumentRevision,
   invoiceDeliveryInput,
@@ -20,6 +20,7 @@ import {
   applyAdvance,
   invoiceDeliveryView,
   listAdvances,
+  getOpenInvoiceDraft,
   listInvoices,
   listIssuers,
   previewInvoice,
@@ -167,6 +168,24 @@ function legacyTool<T extends { definition: { name: string } }>(entry: T, name: 
   return { ...entry, definition: { ...entry.definition, name } };
 }
 
+function draftUrls<T extends { previewPath: string; draftPath: string }>({
+  previewPath,
+  draftPath,
+  ...data
+}: T) {
+  return { ...data, previewUrl: issuer + previewPath, draftUrl: issuer + draftPath };
+}
+
+const saveDraftTool = tool(
+  'crm_save_invoice_draft',
+  'Save an invoice draft and return its draft ID, editable CRM URL and printable preview URL. To edit, pass the draft ID and use the returned previewRevision as draftRevision. Amounts use CAD cents and time uses minutes. Issuance requires separate confirmation.',
+  saveInvoiceDraftInput,
+  false,
+  (input, actor) =>
+    billingResult(async () => draftUrls(await previewInvoice(actor, input))),
+  canManageBilling,
+);
+
 export const crmTools = [
   getIssuerTool,
   saveIssuerTool,
@@ -261,15 +280,18 @@ export const crmTools = [
     (input, actor) => billingResult(() => refundAdvance(actor, input)),
     canManageBilling,
   ),
+  saveDraftTool,
+  legacyTool(saveDraftTool, 'crm_preview_invoice'),
   tool(
-    'crm_preview_invoice',
-    'Calculate an invoice and return a private, printable preview URL valid for seven days. This does not issue an invoice or reserve an invoice number. Use CAD cents and override time in minutes. Use the returned input, preview revision and subtotal on confirmation.',
-    previewInvoiceInput,
-    false,
-    (input, actor) =>
+    'crm_get_invoice_draft',
+    'Open a saved draft by ID, including its current revision, editable CRM URL and printable preview URL.',
+    z.object({ draftId: z.string().regex(/^[a-f0-9]{64}$/) }),
+    true,
+    ({ draftId }, actor) =>
       billingResult(async () => {
-        const { previewPath, ...draft } = await previewInvoice(actor, input);
-        return { ...draft, previewUrl: issuer + previewPath };
+        const draft = await getOpenInvoiceDraft(actor, draftId);
+        if (!draft) throw new BillingError('Invoice draft not found.', 404);
+        return draftUrls(draft);
       }),
     canManageBilling,
   ),
@@ -324,10 +346,7 @@ export const crmTools = [
         const { drafts, ...overview } = await getBillingOverview(actor);
         return {
           ...overview,
-          drafts: drafts.map(({ previewPath, ...draft }) => ({
-            ...draft,
-            previewUrl: issuer + previewPath,
-          })),
+          drafts: drafts.map(draftUrls),
         };
       }),
     canManageBilling,
@@ -342,7 +361,7 @@ export const crmTools = [
   ),
   tool(
     'crm_issue_invoice',
-    'Issue an invoice from a selected issuer and reviewed work items. Set language to fr or en (French is the default). Optionally save a recipientEmail for later sending. Only issue after the user has confirmed the invoice. Reuse the request UUID on retry and provide the reviewed preview revision.',
+    'Issue an invoice from a selected issuer and reviewed work items. Set language to fr or en (French is the default). Optionally save a recipientEmail for later sending. Only issue after the user has confirmed the invoice. Reuse the request UUID on retry and provide the saved draft ID and reviewed preview revision.',
     confirmedInvoiceInput,
     false,
     (input, actor) =>

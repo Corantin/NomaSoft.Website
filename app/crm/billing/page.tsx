@@ -1,18 +1,24 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { billingSession } from '@/lib/crm/billing-session';
-import { getBillingOverview } from '@/lib/crm/billing-store';
+import { invoiceDraftBuilderPath } from '@/lib/crm/invoice-draft-link';
+import { getBillingOverview, getOpenInvoiceDraft } from '@/lib/crm/billing-store';
 import InvoiceForm from './invoice-form';
 import InvoiceRowActions from './invoice-row-actions';
 
 export default async function BillingPage({
   searchParams,
 }: {
-  searchParams: { project?: string | string[] };
+  searchParams: { project?: string | string[]; draft?: string | string[] };
 }) {
   const actor = await billingSession();
   if (!actor) notFound();
-  const { projects, drafts, invoices } = await getBillingOverview(actor);
+  const draftId = typeof searchParams.draft === 'string' ? searchParams.draft : undefined;
+  const [{ projects, drafts, invoices }, draft] = await Promise.all([
+    getBillingOverview(actor),
+    draftId ? getOpenInvoiceDraft(actor, draftId) : null,
+  ]);
+  if (draftId && !draft) notFound();
   const issued = invoices.filter(({ voidedAt }) => !voidedAt);
   const archived = invoices.filter(({ voidedAt }) => !!voidedAt);
   const initialProject = projects.find(({ id }) => id === searchParams.project)?.id ?? '';
@@ -23,9 +29,10 @@ export default async function BillingPage({
         <Link href={{ pathname: '/crm/billing/settings' }}>Configure issuers</Link>
       </div>
       <InvoiceForm
-        key={initialProject}
+        key={draft?.draftId ?? initialProject}
         projects={projects}
         initialProject={initialProject}
+        initialDraft={draft ?? undefined}
       />
       <InvoiceDrafts drafts={drafts} />
       <InvoiceHistory invoices={issued} />
@@ -34,7 +41,7 @@ export default async function BillingPage({
   );
 }
 
-const expiryDate = new Intl.DateTimeFormat('en-CA', {
+const draftDate = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/Toronto',
   month: 'short',
   day: 'numeric',
@@ -50,13 +57,17 @@ function InvoiceDrafts({
       <h2 id="draft-invoices">Draft invoices</h2>
       {drafts.length === 0 && <p>No open drafts.</p>}
       {drafts.map((draft) => (
-        <a key={draft.id} href={draft.previewPath} className="crm-billing-history-row">
+        <a
+          key={draft.id}
+          href={invoiceDraftBuilderPath(draft.id)}
+          className="crm-billing-history-row"
+        >
           <strong>
             {draft.customerName} <small className="crm-invoice-draft-tag">Draft</small>
           </strong>
           <span>{draft.issuerName}</span>
-          <time dateTime={draft.expiresAt}>
-            Expires {expiryDate.format(new Date(draft.expiresAt))}
+          <time dateTime={draft.updatedAt}>
+            {draft.updatedAt ? draftDate.format(new Date(draft.updatedAt)) : ''}
           </time>
           <span>
             {new Intl.NumberFormat('en-CA', {

@@ -13,9 +13,16 @@ export const metadata = {
 export default async function Login({
   searchParams,
 }: {
-  searchParams: { logTime?: string | string[]; invoiceDraft?: string | string[] };
+  searchParams: {
+    logTime?: string | string[];
+    invoiceDraft?: string | string[];
+    invoiceDraftEdit?: string | string[];
+  };
 }) {
-  const draft = invoiceDraftLogin(searchParams.invoiceDraft);
+  const draft = invoiceDraftLogin(
+    searchParams.invoiceDraft,
+    searchParams.invoiceDraftEdit === '1',
+  );
   const query = draft?.query ?? logTimeQuery(searchParams.logTime);
   if (await hasSession()) redirect(draft?.destination ?? '/crm' + query);
   return (

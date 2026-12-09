@@ -17,7 +17,10 @@ async function renew() {
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
-  const draft = invoiceDraftLogin(params.get('invoiceDraft'));
+  const draft = invoiceDraftLogin(
+    params.get('invoiceDraft'),
+    params.get('invoiceDraftEdit') === '1',
+  );
   const query = draft?.query ?? logTimeQuery(params.get('logTime'));
   if (!(await renew())) redirect('/crm/login' + query);
   redirect(draft?.destination ?? '/crm' + query);

@@ -1,7 +1,11 @@
 import 'server-only';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { redisCommand } from './redis';
-import { invoiceDraftPath, isInvoiceDraftId } from './invoice-draft-link';
+import {
+  invoiceDraftEditPath,
+  invoiceDraftPath,
+  isInvoiceDraftId,
+} from './invoice-draft-link';
 import { authSecret, canManageBilling } from './identity';
 import { crmRecords } from './board-store';
 import { readTrackedHours } from './hours';
@@ -14,6 +18,7 @@ import {
   invoiceCreditCents,
   issuerIds,
   previewInvoiceInput,
+  saveInvoiceDraftInput,
   refundAdvanceInput,
   editInvoiceInput,
   invoiceDocumentRevision,
@@ -33,6 +38,7 @@ import {
   type Invoice,
   type InvoiceLine,
   type InvoiceDraft,
+  type SavedInvoiceDraft,
   type IssuerId,
   type IssuerSettings,
 } from './billing-model';
@@ -135,6 +141,7 @@ export async function getBillingOverview(actor: unknown) {
   const issuedRevisions = new Set(
     records.invoices.map(({ input }) => input.previewRevision),
   );
+  const issuedDrafts = new Set(records.invoices.map(({ input }) => input.draftId));
   return {
     projects: board.engagements
       .filter(({ model }) => supportsInvoice(model))
@@ -148,11 +155,15 @@ export async function getBillingOverview(actor: unknown) {
         };
       }),
     drafts: drafts
-      .filter(({ draft }) => !issuedRevisions.has(draft.previewRevision))
-      .map(({ id, draft, expiresAt }) => ({
+      .filter(
+        ({ id, draft }) =>
+          !issuedDrafts.has(id) && !issuedRevisions.has(draft.previewRevision),
+      )
+      .map(({ id, draft, updatedAt, expiresAt }) => ({
         id,
         previewPath: invoiceDraftPath(id),
-        expiresAt,
+        draftPath: invoiceDraftEditPath(id),
+        updatedAt: draftSavedAt(updatedAt, expiresAt),
         customerName: draft.input.customerName,
         issuerName: draft.profile.legalName,
         projectId: draft.input.project,
@@ -395,19 +406,29 @@ async function buildInvoicePreview(
   return { ...draft, previewRevision };
 }
 
-const draftTtl = 7 * 24 * 60 * 60;
 const indexDraft = `
-redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
-redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', ARGV[3])
-redis.call('ZADD', KEYS[2], ARGV[4], ARGV[5])
-redis.call('EXPIRE', KEYS[2], ARGV[2])
+local current = redis.call('GET', KEYS[1]) or ''
+if current ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], ARGV[2])
+redis.call('ZADD', KEYS[2], ARGV[3], ARGV[4])
+redis.call('PERSIST', KEYS[2])
 return 1`;
 
 type StoredDraft = {
   owner: string;
   draft: InvoiceDraft & { previewRevision: string };
-  expiresAt: string;
+  updatedAt?: string;
+  expiresAt?: string;
 };
+
+function draftSavedAt(updatedAt?: string, expiresAt?: string) {
+  return (
+    updatedAt ??
+    (expiresAt
+      ? new Date(Date.parse(expiresAt) - 7 * 24 * 60 * 60 * 1000).toISOString()
+      : undefined)
+  );
+}
 
 function draftIndex(owner: string) {
   const scope = createHash('sha256').update(owner).digest('hex');
@@ -419,12 +440,7 @@ function indexedDraftKey(owner: string, id: string) {
 }
 
 async function readInvoiceDrafts(owner: string) {
-  const ids: string[] = await redisCommand([
-    'ZREVRANGEBYSCORE',
-    draftIndex(owner),
-    '+inf',
-    '(' + Date.now(),
-  ]);
+  const ids: string[] = await redisCommand(['ZREVRANGE', draftIndex(owner), 0, -1]);
   if (!ids.length) return [];
   const values: (string | null)[] = await redisCommand([
     'MGET',
@@ -437,49 +453,96 @@ async function readInvoiceDrafts(owner: string) {
   });
 }
 
-function draftKey(id: string) {
-  return key + ':draft:' + id;
+function savedDraft(
+  id: string,
+  { draft, updatedAt, expiresAt }: StoredDraft,
+): SavedInvoiceDraft {
+  return {
+    ...draft,
+    draftId: id,
+    previewPath: invoiceDraftPath(id),
+    draftPath: invoiceDraftEditPath(id),
+    updatedAt: draftSavedAt(updatedAt, expiresAt) ?? draft.issuedOn,
+    ...(expiresAt ? { previewExpiresAt: expiresAt } : {}),
+  };
+}
+
+async function readStoredDraft(owner: string, id: string) {
+  const raw: string | null = await redisCommand(['GET', indexedDraftKey(owner, id)]);
+  const value = raw ?? (await redisCommand(['GET', key + ':draft:' + id]));
+  const stored: StoredDraft | null = value ? JSON.parse(value) : null;
+  return { raw: raw ?? '', stored: stored?.owner === owner ? stored : null };
 }
 
 export async function previewInvoice(actor: unknown, payload: unknown) {
   const owner = requireBilling(actor);
+  const { draftId, draftRevision } = saveInvoiceDraftInput.parse(payload);
+  if (Boolean(draftId) !== Boolean(draftRevision))
+    throw new BillingError('Use the draft ID and its current preview revision together.');
   const input = previewInvoiceInput.parse(payload);
   const { records } = await readBilling();
   const draft = { input, ...(await buildInvoicePreview(records, input)) };
-  const id = createHmac('sha256', authSecret())
-    .update(JSON.stringify(['nomasoft:invoice-draft:v1', owner, draft.previewRevision]))
-    .digest('hex');
+  const id =
+    draftId ??
+    createHmac('sha256', authSecret())
+      .update(JSON.stringify(['nomasoft:invoice-draft:v1', owner, draft.previewRevision]))
+      .digest('hex');
+  const { raw, stored } = await readStoredDraft(owner, id);
+  if (
+    records.invoices.some(
+      (invoice) =>
+        invoice.input.draftId === id ||
+        (stored && invoice.input.previewRevision === stored.draft.previewRevision),
+    )
+  )
+    throw new BillingError('This draft has already been issued.', 409);
+  if (draftId && !stored) throw new BillingError('Invoice draft not found.', 404);
+  if (
+    stored &&
+    draft.previewRevision === stored.draft.previewRevision &&
+    stored.updatedAt
+  )
+    return savedDraft(id, stored);
+  if (stored && stored.draft.previewRevision !== (draftRevision ?? draft.previewRevision))
+    throw new BillingError('This draft changed. Reload it before saving edits.', 409);
+
   const now = Date.now();
-  const expiry = now + draftTtl * 1000;
-  const previewExpiresAt = new Date(expiry).toISOString();
-  const entry: StoredDraft = { owner, draft, expiresAt: previewExpiresAt };
-  await redisCommand([
+  const entry: StoredDraft = { owner, draft, updatedAt: new Date(now).toISOString() };
+  const saved = await redisCommand([
     'EVAL',
     indexDraft,
     2,
     indexedDraftKey(owner, id),
     draftIndex(owner),
+    raw,
     JSON.stringify(entry),
-    draftTtl,
     now,
-    expiry,
     id,
   ]);
-  return { ...draft, previewPath: invoiceDraftPath(id), previewExpiresAt };
+  if (!saved)
+    throw new BillingError('This draft changed. Reload it before saving edits.', 409);
+  return savedDraft(id, entry);
 }
 
-export async function getInvoiceDraft(
-  actor: unknown,
-  id: string,
-): Promise<InvoiceDraft | null> {
+export async function getInvoiceDraft(actor: unknown, id: string) {
   const owner = requireBilling(actor);
   if (!isInvoiceDraftId(id)) return null;
-  const raw =
-    (await redisCommand(['GET', indexedDraftKey(owner, id)])) ??
-    (await redisCommand(['GET', draftKey(id)]));
-  if (!raw) return null;
-  const stored: StoredDraft = JSON.parse(raw);
-  return stored.owner === owner ? stored.draft : null;
+  const { stored } = await readStoredDraft(owner, id);
+  return stored ? savedDraft(id, stored) : null;
+}
+
+export async function getOpenInvoiceDraft(actor: unknown, id: string) {
+  const owner = requireBilling(actor);
+  const [draft, { records }] = await Promise.all([
+    getInvoiceDraft(owner, id),
+    readBilling(),
+  ]);
+  if (!draft) return null;
+  const issued = records.invoices.find(
+    ({ input }) =>
+      input.draftId === id || input.previewRevision === draft.previewRevision,
+  );
+  return issued ? null : draft;
 }
 
 export async function issueInvoice(actor: unknown, payload: unknown) {
@@ -494,6 +557,16 @@ export async function issueInvoice(actor: unknown, payload: unknown) {
       )
         return previous;
       throw new BillingError('This issuance request was already used.', 409);
+    }
+    if (input.draftId) {
+      if (records.invoices.some((invoice) => invoice.input.draftId === input.draftId))
+        throw new BillingError('This draft has already been issued.', 409);
+      const { stored } = await readStoredDraft(issuedBy, input.draftId);
+      if (!stored || stored.draft.previewRevision !== input.previewRevision)
+        throw new BillingError(
+          'This draft changed. Open the saved draft and review it before issuing.',
+          409,
+        );
     }
     const { previewRevision, ...draft } = await buildInvoicePreview(
       records,

@@ -69,29 +69,47 @@ function InvoiceTotals({
 export default function InvoiceForm({
   projects,
   initialProject,
+  initialDraft,
 }: {
   projects: { id: string; title: string; customer: string; customerEmail: string }[];
   initialProject: string;
+  initialDraft?: Preview;
 }) {
-  const [issuer, setIssuer] = useState<IssuerId | ''>('');
-  const [language, setLanguage] = useState<InvoiceLanguage>('fr');
+  const initialInput = initialDraft?.input;
+  const [issuer, setIssuer] = useState<IssuerId | ''>(initialInput?.issuer ?? '');
+  const [language, setLanguage] = useState<InvoiceLanguage>(
+    initialInput?.language ?? 'fr',
+  );
   const [settings, setSettings] = useState<IssuerSettings>();
-  const [project, setProject] = useState(initialProject);
+  const [project, setProject] = useState(initialInput?.project ?? initialProject);
   const [sources, setSources] = useState<Source[]>();
-  const [selected, setSelected] = useState<string[]>([]);
-  const [quantities, setQuantities] = useState<Record<string, string>>({});
-  const [includeAdvance, setIncludeAdvance] = useState(false);
-  const [advanceAmount, setAdvanceAmount] = useState('');
-  const [tax, setTax] = useState<IssueInvoiceInput['taxTreatment'] | ''>('');
+  const [selected, setSelected] = useState<string[]>(initialInput?.sources ?? []);
+  const [quantities, setQuantities] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      (initialInput?.overrides ?? []).map(({ sourceId, minutes }) => [
+        sourceId,
+        String(minutes),
+      ]),
+    ),
+  );
+  const [includeAdvance, setIncludeAdvance] = useState(Boolean(initialInput?.advance));
+  const [advanceAmount, setAdvanceAmount] = useState(
+    initialInput?.advance ? (initialInput.advance.amountCents / 100).toFixed(2) : '',
+  );
+  const [tax, setTax] = useState<IssueInvoiceInput['taxTreatment'] | ''>(
+    initialInput?.taxTreatment ?? '',
+  );
   const [issuerError, setIssuerError] = useState('');
   const [sourceError, setSourceError] = useState('');
   const [error, setError] = useState('');
-  const [review, setReview] = useState<Preview>();
+  const [review, setReview] = useState<Preview | undefined>(initialDraft);
+  const saved = useRef(initialDraft);
   const [uncertain, setUncertain] = useState(false);
   const [busy, setBusy] = useState(false);
   const requestId = useRef('');
   const reviewTitle = useRef<HTMLHeadingElement>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
+  const restoredInput = initialInput?.project === project ? initialInput : undefined;
   const selectedProject = projects.find(({ id }) => id === project);
   const selectedIds = new Set(selected);
   const selectedItems = sources?.filter((source) => selectedIds.has(source.id)) ?? [];
@@ -208,9 +226,16 @@ export default function InvoiceForm({
     setError('');
     setBusy(true);
     try {
-      const result = await reviewInvoice(draft.data);
+      const existing = saved.current;
+      const result = await reviewInvoice({
+        ...draft.data,
+        ...(existing
+          ? { draftId: existing.draftId, draftRevision: existing.previewRevision }
+          : {}),
+      });
       if (result.data) {
         requestId.current = crypto.randomUUID();
+        saved.current = result.data;
         setReview(result.data);
       } else {
         setError(result.error);
@@ -227,8 +252,10 @@ export default function InvoiceForm({
     setBusy(true);
     setError('');
     try {
+      requestId.current ||= crypto.randomUUID();
       const result = await createInvoice({
         ...review.input,
+        draftId: review.draftId,
         previewRevision: review.previewRevision,
         expectedSubtotalCents: review.subtotalCents,
         requestId: requestId.current,
@@ -251,7 +278,7 @@ export default function InvoiceForm({
       (review?.input.language ?? language) === 'fr' ? 'fr-CA' : 'en-CA',
       {
         style: 'currency',
-        currency: settings?.profile.currency ?? 'CAD',
+        currency: review?.profile.currency ?? settings?.profile.currency ?? 'CAD',
       },
     ).format(cents / 100);
 
@@ -364,7 +391,9 @@ export default function InvoiceForm({
                       name="customerName"
                       required
                       maxLength={180}
-                      defaultValue={selectedProject.customer}
+                      defaultValue={
+                        restoredInput?.customerName ?? selectedProject.customer
+                      }
                     />
                   </label>
                   <label className="crm-field">
@@ -376,7 +405,9 @@ export default function InvoiceForm({
                       name="recipientEmail"
                       autoComplete="off"
                       maxLength={254}
-                      defaultValue={selectedProject.customerEmail}
+                      defaultValue={
+                        restoredInput?.recipientEmail ?? selectedProject.customerEmail
+                      }
                     />
                   </label>
                   <details className="crm-invoice-extra">
@@ -386,11 +417,19 @@ export default function InvoiceForm({
                     </summary>
                     <label className="crm-field">
                       <span>Client billing address</span>
-                      <textarea name="customerAddress" maxLength={400} />
+                      <textarea
+                        name="customerAddress"
+                        maxLength={400}
+                        defaultValue={restoredInput?.customerAddress}
+                      />
                     </label>
                     <label className="crm-field">
                       <span>Service period or milestone</span>
-                      <input name="servicePeriod" maxLength={180} />
+                      <input
+                        name="servicePeriod"
+                        maxLength={180}
+                        defaultValue={restoredInput?.servicePeriod}
+                      />
                     </label>
                   </details>
                 </div>
@@ -512,7 +551,12 @@ export default function InvoiceForm({
                 <>
                   <label className="crm-field">
                     <span>Advance description</span>
-                    <input name="advanceDescription" required maxLength={600} />
+                    <input
+                      name="advanceDescription"
+                      required
+                      maxLength={600}
+                      defaultValue={restoredInput?.advance?.description}
+                    />
                   </label>
                   <label className="crm-field">
                     <span>Advance amount before tax (CAD)</span>
@@ -573,13 +617,13 @@ export default function InvoiceForm({
         )}
       </form>
 
-      {review && settings && (
+      {review && (
         <section
           className="crm-invoice-card crm-invoice-review"
           aria-labelledby="invoice-review-title"
         >
           <h2 id="invoice-review-title" ref={reviewTitle} tabIndex={-1}>
-            Review invoice
+            Review invoice <small className="crm-invoice-draft-tag">Draft</small>
           </h2>
           <dl className="crm-invoice-review-details">
             <div>
@@ -588,7 +632,7 @@ export default function InvoiceForm({
             </div>
             <div>
               <dt>Issued by</dt>
-              <dd>{settings.profile.legalName}</dd>
+              <dd>{review.profile.legalName}</dd>
             </div>
             <div>
               <dt>Bill to</dt>
@@ -618,9 +662,9 @@ export default function InvoiceForm({
             <div>
               <dt>Payment terms</dt>
               <dd>
-                {settings.profile.paymentDays === 0
+                {review.profile.paymentDays === 0
                   ? 'Due on issue'
-                  : `${settings.profile.paymentDays} days to pay`}
+                  : `${review.profile.paymentDays} days to pay`}
               </dd>
             </div>
             <div>
