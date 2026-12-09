@@ -119,9 +119,10 @@ export default function ProjectPaymentForm({
           </p>
         )
       )}
-      <div className="crm-tools">
+      <div className="crm-project-actions mt-4 whitespace-nowrap">
         <button
-          className="crm-secondary"
+          className="crm-primary"
+          type="submit"
           disabled={busy || Boolean(invoiceId && (loading || !selected))}
         >
           Save payment
