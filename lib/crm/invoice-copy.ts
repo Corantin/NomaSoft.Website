@@ -11,6 +11,7 @@ export const invoiceCopy = {
     issued: 'Émise le',
     due: 'Échéance le',
     customer: 'Facturé à',
+    servicePeriod: 'Période de service ou jalon',
     headers: {
       description: 'Description',
       quantity: 'Quantité',
@@ -41,6 +42,7 @@ export const invoiceCopy = {
     issued: 'Issued on',
     due: 'Due on',
     customer: 'Bill to',
+    servicePeriod: 'Service period or milestone',
     headers: {
       description: 'Description',
       quantity: 'Quantity',
@@ -60,3 +62,15 @@ export const invoiceCopy = {
     },
   },
 } as const;
+
+export const frenchAdvanceDescription =
+  'Acompte sur les services du projet, à déduire d’une prochaine facture';
+
+const frenchInvoiceDate = new Intl.DateTimeFormat('fr-CA', {
+  dateStyle: 'long',
+  timeZone: 'UTC',
+});
+
+export function formatInvoiceDate(date: string, language: keyof typeof invoiceCopy) {
+  return language === 'fr' ? frenchInvoiceDate.format(new Date(date + 'T00:00:00Z')) : date;
+}

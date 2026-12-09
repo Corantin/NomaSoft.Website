@@ -8,7 +8,7 @@ import {
   invoiceDetails,
   type Invoice,
 } from './billing-model';
-import { invoiceCopy } from './invoice-copy';
+import { formatInvoiceDate, invoiceCopy } from './invoice-copy';
 
 const roboto = {
   normal: Buffer.from(fonts['Roboto-Regular.ttf'], 'base64'),
@@ -119,8 +119,8 @@ export async function invoicePdf(invoice: Invoice): Promise<Buffer> {
               ...(invoice.voidedAt
                 ? [{ text: french ? 'Annulée' : 'Void', bold: true }]
                 : []),
-              copy.issued + ' ' + invoice.issuedOn,
-              copy.due + ' ' + invoice.dueOn,
+              copy.issued + ' ' + formatInvoiceDate(invoice.issuedOn, details.language),
+              copy.due + ' ' + formatInvoiceDate(invoice.dueOn, details.language),
               ...(edited
                 ? [
                     (french ? 'Révisée le ' : 'Revised on ') +
@@ -140,7 +140,14 @@ export async function invoicePdf(invoice: Invoice): Promise<Buffer> {
         stack: [
           { text: copy.customer, style: 'section' },
           { text: details.customerName, bold: true },
-          ...[details.customerAddress, details.servicePeriod].filter(Boolean),
+          ...(details.customerAddress ? [details.customerAddress] : []),
+          ...(details.servicePeriod
+            ? [
+                {
+                  text: [{ text: copy.servicePeriod, bold: true }, ' · ' + details.servicePeriod],
+                },
+              ]
+            : []),
         ],
         margin: [0, 0, 0, 20],
       },

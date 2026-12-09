@@ -19,6 +19,7 @@ import {
   type IssuerId,
   type IssuerSettings,
 } from '@/lib/crm/billing-model';
+import { frenchAdvanceDescription } from '@/lib/crm/invoice-copy';
 import { createInvoice, loadIssuer, loadSources, reviewInvoice } from './actions';
 
 type Source = NonNullable<Awaited<ReturnType<typeof loadSources>>['data']>[number];
@@ -93,6 +94,9 @@ export default function InvoiceForm({
     ),
   );
   const [includeAdvance, setIncludeAdvance] = useState(Boolean(initialInput?.advance));
+  const [advanceDescription, setAdvanceDescription] = useState(
+    initialInput?.advance?.description,
+  );
   const [advanceAmount, setAdvanceAmount] = useState(
     initialInput?.advance ? (initialInput.advance.amountCents / 100).toFixed(2) : '',
   );
@@ -306,6 +310,7 @@ export default function InvoiceForm({
                   setSelected([]);
                   setQuantities({});
                   setIncludeAdvance(false);
+                  setAdvanceDescription(undefined);
                   setAdvanceAmount('');
                   setSources(undefined);
                   setSourceError('');
@@ -555,7 +560,10 @@ export default function InvoiceForm({
                       name="advanceDescription"
                       required
                       maxLength={600}
-                      defaultValue={restoredInput?.advance?.description}
+                      value={
+                        advanceDescription ?? (language === 'fr' ? frenchAdvanceDescription : '')
+                      }
+                      onChange={(event) => setAdvanceDescription(event.target.value)}
                     />
                   </label>
                   <label className="crm-field">

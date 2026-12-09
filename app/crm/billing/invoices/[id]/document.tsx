@@ -6,7 +6,7 @@ import {
   type InvoiceDraft,
 } from '@/lib/crm/billing-model';
 import PrintInvoice from './print';
-import { invoiceCopy } from '@/lib/crm/invoice-copy';
+import { formatInvoiceDate, invoiceCopy } from '@/lib/crm/invoice-copy';
 
 export default function InvoiceDocument({
   invoice,
@@ -54,7 +54,8 @@ export default function InvoiceDocument({
               </p>
             )}
             <p>
-              {issued ? copy.issued : copy.proposedIssue} {invoice.issuedOn}
+              {issued ? copy.issued : copy.proposedIssue}{' '}
+              {formatInvoiceDate(invoice.issuedOn, language)}
             </p>
             {editedAt && (
               <p>
@@ -66,7 +67,8 @@ export default function InvoiceDocument({
               </p>
             )}
             <p>
-              {issued ? copy.due : copy.proposedDue} {invoice.dueOn}
+              {issued ? copy.due : copy.proposedDue}{' '}
+              {formatInvoiceDate(invoice.dueOn, language)}
             </p>
           </div>
         </header>
@@ -74,7 +76,11 @@ export default function InvoiceDocument({
           <h2>{copy.customer}</h2>
           <strong>{details.customerName}</strong>
           {details.customerAddress && <p>{details.customerAddress}</p>}
-          {details.servicePeriod && <p>{details.servicePeriod}</p>}
+          {details.servicePeriod && (
+            <p>
+              <strong>{copy.servicePeriod}</strong> · {details.servicePeriod}
+            </p>
+          )}
         </section>
         <table>
           <thead>
