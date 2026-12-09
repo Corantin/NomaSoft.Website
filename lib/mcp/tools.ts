@@ -316,10 +316,20 @@ export const crmTools = [
 
   tool(
     'crm_billing_overview',
-    'Read eligible invoice projects and issued invoice summaries.',
+    'Read eligible invoice projects, open drafts and issued invoice summaries.',
     z.object({}),
     true,
-    (_args, actor) => billingResult(() => getBillingOverview(actor)),
+    (_args, actor) =>
+      billingResult(async () => {
+        const { drafts, ...overview } = await getBillingOverview(actor);
+        return {
+          ...overview,
+          drafts: drafts.map(({ previewPath, ...draft }) => ({
+            ...draft,
+            previewUrl: issuer + previewPath,
+          })),
+        };
+      }),
     canManageBilling,
   ),
   tool(

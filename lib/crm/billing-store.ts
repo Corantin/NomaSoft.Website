@@ -126,8 +126,15 @@ export async function saveIssuerSettings(actor: unknown, input: unknown) {
 }
 
 export async function getBillingOverview(actor: unknown) {
-  requireBilling(actor);
-  const [{ records }, board] = await Promise.all([readBilling(), crmRecords()]);
+  const owner = requireBilling(actor);
+  const [{ records }, board, drafts] = await Promise.all([
+    readBilling(),
+    crmRecords(),
+    readInvoiceDrafts(owner),
+  ]);
+  const issuedRevisions = new Set(
+    records.invoices.map(({ input }) => input.previewRevision),
+  );
   return {
     projects: board.engagements
       .filter(({ model }) => supportsInvoice(model))
@@ -140,6 +147,18 @@ export async function getBillingOverview(actor: unknown) {
           customerEmail: customer?.email ?? '',
         };
       }),
+    drafts: drafts
+      .filter(({ draft }) => !issuedRevisions.has(draft.previewRevision))
+      .map(({ id, draft, expiresAt }) => ({
+        id,
+        previewPath: invoiceDraftPath(id),
+        expiresAt,
+        customerName: draft.input.customerName,
+        issuerName: draft.profile.legalName,
+        projectId: draft.input.project,
+        currency: draft.profile.currency,
+        totalCents: draft.totalCents,
+      })),
     invoices: [...records.invoices].reverse().map(invoiceSummary),
   };
 }
@@ -377,6 +396,46 @@ async function buildInvoicePreview(
 }
 
 const draftTtl = 7 * 24 * 60 * 60;
+const indexDraft = `
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', ARGV[3])
+redis.call('ZADD', KEYS[2], ARGV[4], ARGV[5])
+redis.call('EXPIRE', KEYS[2], ARGV[2])
+return 1`;
+
+type StoredDraft = {
+  owner: string;
+  draft: InvoiceDraft & { previewRevision: string };
+  expiresAt: string;
+};
+
+function draftIndex(owner: string) {
+  const scope = createHash('sha256').update(owner).digest('hex');
+  return key + ':drafts:{' + scope + '}';
+}
+
+function indexedDraftKey(owner: string, id: string) {
+  return draftIndex(owner) + ':draft:' + id;
+}
+
+async function readInvoiceDrafts(owner: string) {
+  const ids: string[] = await redisCommand([
+    'ZREVRANGEBYSCORE',
+    draftIndex(owner),
+    '+inf',
+    '(' + Date.now(),
+  ]);
+  if (!ids.length) return [];
+  const values: (string | null)[] = await redisCommand([
+    'MGET',
+    ...ids.map((id) => indexedDraftKey(owner, id)),
+  ]);
+  return values.flatMap((value, index) => {
+    if (!value) return [];
+    const entry: StoredDraft = JSON.parse(value);
+    return entry.owner === owner ? [{ ...entry, id: ids[index] }] : [];
+  });
+}
 
 function draftKey(id: string) {
   return key + ':draft:' + id;
@@ -390,13 +449,21 @@ export async function previewInvoice(actor: unknown, payload: unknown) {
   const id = createHmac('sha256', authSecret())
     .update(JSON.stringify(['nomasoft:invoice-draft:v1', owner, draft.previewRevision]))
     .digest('hex');
-  const previewExpiresAt = new Date(Date.now() + draftTtl * 1000).toISOString();
+  const now = Date.now();
+  const expiry = now + draftTtl * 1000;
+  const previewExpiresAt = new Date(expiry).toISOString();
+  const entry: StoredDraft = { owner, draft, expiresAt: previewExpiresAt };
   await redisCommand([
-    'SET',
-    draftKey(id),
-    JSON.stringify({ owner, draft }),
-    'EX',
+    'EVAL',
+    indexDraft,
+    2,
+    indexedDraftKey(owner, id),
+    draftIndex(owner),
+    JSON.stringify(entry),
     draftTtl,
+    now,
+    expiry,
+    id,
   ]);
   return { ...draft, previewPath: invoiceDraftPath(id), previewExpiresAt };
 }
@@ -407,9 +474,11 @@ export async function getInvoiceDraft(
 ): Promise<InvoiceDraft | null> {
   const owner = requireBilling(actor);
   if (!isInvoiceDraftId(id)) return null;
-  const raw = await redisCommand(['GET', draftKey(id)]);
+  const raw =
+    (await redisCommand(['GET', indexedDraftKey(owner, id)])) ??
+    (await redisCommand(['GET', draftKey(id)]));
   if (!raw) return null;
-  const stored: { owner: string; draft: InvoiceDraft } = JSON.parse(raw);
+  const stored: StoredDraft = JSON.parse(raw);
   return stored.owner === owner ? stored.draft : null;
 }
 

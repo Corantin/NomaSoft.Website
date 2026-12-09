@@ -12,7 +12,7 @@ export default async function BillingPage({
 }) {
   const actor = await billingSession();
   if (!actor) notFound();
-  const { projects, invoices } = await getBillingOverview(actor);
+  const { projects, drafts, invoices } = await getBillingOverview(actor);
   const issued = invoices.filter(({ voidedAt }) => !voidedAt);
   const archived = invoices.filter(({ voidedAt }) => !!voidedAt);
   const initialProject = projects.find(({ id }) => id === searchParams.project)?.id ?? '';
@@ -27,9 +27,47 @@ export default async function BillingPage({
         projects={projects}
         initialProject={initialProject}
       />
+      <InvoiceDrafts drafts={drafts} />
       <InvoiceHistory invoices={issued} />
       {archived.length > 0 && <InvoiceHistory invoices={archived} archived />}
     </>
+  );
+}
+
+const expiryDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Toronto',
+  month: 'short',
+  day: 'numeric',
+});
+
+function InvoiceDrafts({
+  drafts,
+}: {
+  drafts: Awaited<ReturnType<typeof getBillingOverview>>['drafts'];
+}) {
+  return (
+    <section className="crm-billing-history" aria-labelledby="draft-invoices">
+      <h2 id="draft-invoices">Draft invoices</h2>
+      {drafts.length === 0 && <p>No open drafts.</p>}
+      {drafts.map((draft) => (
+        <a key={draft.id} href={draft.previewPath} className="crm-billing-history-row">
+          <strong>
+            {draft.customerName} <small className="crm-invoice-draft-tag">Draft</small>
+          </strong>
+          <span>{draft.issuerName}</span>
+          <time dateTime={draft.expiresAt}>
+            Expires {expiryDate.format(new Date(draft.expiresAt))}
+          </time>
+          <span>
+            {new Intl.NumberFormat('en-CA', {
+              style: 'currency',
+              currency: draft.currency,
+            }).format(draft.totalCents / 100)}{' '}
+            {draft.currency}
+          </span>
+        </a>
+      ))}
+    </section>
   );
 }
 

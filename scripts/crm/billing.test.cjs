@@ -37,6 +37,7 @@ function fixture() {
   });
   let raw = '';
   const drafts = new Map();
+  const draftIndexes = new Map();
   const draftLink = load('lib/crm/invoice-draft-link.ts');
   const state = {
     entries: [{ id: 'work-1', engagementId: project, minutes: 1440 }],
@@ -60,15 +61,30 @@ function fixture() {
     },
     './hours': { readTrackedHours: async () => state.entries },
     './redis': {
-      redisCommand: async ([command, key, value, option, previous, next]) => {
+      redisCommand: async ([command, key, ...args]) => {
         if (command === 'GET')
           return key.includes(':draft:') ? (drafts.get(key) ?? null) : raw;
-        if (command === 'SET') {
-          assert.match(key, /:draft:[a-f0-9]{64}$/);
-          assert.equal(option, 'EX');
-          assert.equal(previous, 7 * 24 * 60 * 60);
-          drafts.set(key, value);
-          return 'OK';
+        if (command === 'ZREVRANGEBYSCORE') {
+          const now = Number(args[1].slice(1));
+          return [...(draftIndexes.get(key) ?? [])]
+            .filter(([, expiry]) => expiry > now)
+            .sort((a, b) => b[1] - a[1])
+            .map(([id]) => id);
+        }
+        if (command === 'MGET')
+          return [key, ...args].map((draftKey) => drafts.get(draftKey) ?? null);
+        const [keyCount, , previous, next] = args;
+        if (command === 'EVAL' && keyCount === 2) {
+          const [, draftKey, indexKey, value, ttl, now, expiry, id] = args;
+          assert.match(draftKey, /:draft:[a-f0-9]{64}$/);
+          assert.match(indexKey, /:drafts:\{[a-f0-9]{64}\}$/);
+          assert.equal(draftKey, indexKey + ':draft:' + id);
+          assert.equal(ttl, 7 * 24 * 60 * 60);
+          assert.equal(expiry - now, ttl * 1000);
+          drafts.set(draftKey, value);
+          if (!draftIndexes.has(indexKey)) draftIndexes.set(indexKey, new Map());
+          draftIndexes.get(indexKey).set(id, expiry);
+          return 1;
         }
         if (previous !== raw) return 0;
         raw = next;
@@ -612,6 +628,11 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
   assert.ok(Date.parse(draft.previewExpiresAt) > Date.now());
   assert.equal(await billing.getInvoice(admin, payload.requestId), null);
 
+  const overview = await call(admin, 'tools/call', {
+    name: 'crm_billing_overview',
+    arguments: {},
+  });
+  assert.equal(overview.result.structuredContent.drafts[0].previewUrl, draft.previewUrl);
   const issued = await call(admin, 'tools/call', {
     name: 'crm_issue_invoice',
     arguments: {
@@ -658,6 +679,12 @@ test('invoice draft links open a private printable snapshot without reserving a 
   const replay = await billing.previewInvoice(admin, data);
   assert.equal(preview.previewPath, replay.previewPath);
   assert.equal(drafts.size, 1);
+  const overview = await billing.getBillingOverview(admin);
+  assert.equal(overview.drafts.length, 1);
+  assert.equal(overview.drafts[0].previewPath, preview.previewPath);
+  assert.equal(overview.drafts[0].totalCents, preview.totalCents);
+  assert.equal(overview.invoices.length, 0);
+  await assert.rejects(billing.getBillingOverview(nonAdmin), { status: 403 });
   const [id] = preview.previewPath.split('/').slice(-1);
 
   let session = admin;
@@ -698,7 +725,17 @@ test('invoice draft links open a private printable snapshot without reserving a 
   assert.equal(draftLink.invoiceDraftLogin('https://example.com'), null);
   assert.equal(draftLink.invoiceDraftLogin(id).destination, preview.previewPath);
   session = admin;
+  state.entries[0].minutes = 1440;
+  await billing.issueInvoice(admin, {
+    ...data,
+    previewRevision: preview.previewRevision,
+  });
+  const afterIssue = await billing.getBillingOverview(admin);
+  assert.equal(afterIssue.drafts.length, 0);
+  assert.equal(afterIssue.invoices.length, 1);
+  // A stale index entry is harmless if its snapshot has expired.
   drafts.clear();
+  assert.equal((await billing.getBillingOverview(admin)).drafts.length, 0);
   await assert.rejects(DraftPage({ params: { id } }), /not found/);
 });
 

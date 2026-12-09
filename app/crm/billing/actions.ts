@@ -1,5 +1,6 @@
 'use server';
 
+import { revalidatePath } from 'next/cache';
 import { ZodError, z } from 'zod/v4';
 import { billingSession } from '@/lib/crm/billing-session';
 import { issuerId, type IssuerId } from '@/lib/crm/billing-model';
@@ -47,7 +48,11 @@ export async function loadSources(project: string) {
 }
 
 export async function createInvoice(input: unknown) {
-  return run((actor) => issueInvoice(actor, input));
+  return run(async (actor) => {
+    const invoice = await issueInvoice(actor, input);
+    revalidatePath('/crm/billing');
+    return invoice;
+  });
 }
 
 export async function saveDelivery(input: unknown) {
@@ -67,7 +72,11 @@ export async function cancelInvoice(input: unknown) {
 }
 
 export async function reviewInvoice(input: unknown) {
-  return run((actor) => previewInvoice(actor, input));
+  return run(async (actor) => {
+    const draft = await previewInvoice(actor, input);
+    revalidatePath('/crm/billing');
+    return draft;
+  });
 }
 
 export async function applyInvoiceCredit(input: unknown) {
