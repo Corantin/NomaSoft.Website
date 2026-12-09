@@ -22,6 +22,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -39,6 +40,7 @@ import {
   billsByTime,
   type ProjectHours,
   formatDuration,
+  projectPayments,
   stages,
   type Board,
   type Client,
@@ -331,7 +333,8 @@ export default function Workspace({ currentMember, billingAccess = false }: { cu
       let res = await sendWithSession(body);
       const action = (body as { action?: string } | undefined)?.action;
       const conflict = !!body && res.status === 409;
-      const paymentError = conflict && action === 'payment'
+      const paymentChange = action === 'payment' || action === 'deletePayment';
+      const paymentError = conflict && paymentChange
         ? (await res.json().catch(() => null))?.error
         : undefined;
       if (conflict) res = await sendWithSession();
@@ -340,7 +343,7 @@ export default function Workspace({ currentMember, billingAccess = false }: { cu
       const board = lastSnapshot.current;
       lastSnapshot.current = data;
       setBoard(data);
-      if (!body || conflict || action === 'payment' || action === 'save') refreshHours();
+      if (!body || conflict || paymentChange || action === 'save') refreshHours();
       if (conflict && board) {
         setDraft((current) => refreshDraft(current, board, data));
         setMove((current) => refreshDraft(current, board, data));
@@ -364,6 +367,7 @@ export default function Workspace({ currentMember, billingAccess = false }: { cu
     payments = board?.payments || [];
   const selected = deals.find((d) => d.id === active),
     client = clients.find((c) => c.id === selected?.customerId);
+  const selectedPayments = selected ? projectPayments(payments, selected.id) : [];
   useEffect(() => {
     if (
       board &&
@@ -1097,8 +1101,7 @@ export default function Workspace({ currentMember, billingAccess = false }: { cu
             )}
             <p>{selected.scope || 'No scope recorded'}</p>
             {selected.terms && <p>{selected.terms}</p>}
-            {(acceptsPayments(selected.model) ||
-              payments.some((p) => p.engagementId === selected.id)) && (
+            {(acceptsPayments(selected.model) || selectedPayments.length > 0) && (
               <>
                 <h3>Payments</h3>
                 <div className="crm-paid">
@@ -1115,14 +1118,55 @@ export default function Workspace({ currentMember, billingAccess = false }: { cu
                     )}
                   </strong>
                 </div>
-                {payments
-                  .filter((p) => p.engagementId === selected.id)
-                  .sort((a, b) => b.date.localeCompare(a.date))
-                  .map((p) => (
-                    <p key={p.id}>
-                      {p.date} · {money(p.cents)} {p.reference}
-                    </p>
-                  ))}
+                <ul aria-label="Recorded payments">
+                  {selectedPayments.map((payment) => {
+                    const invoice = projectInvoices.invoices.find(
+                      ({ id }) => id === payment.invoiceId,
+                    );
+                    return (
+                      <li key={payment.id} className="crm-ledger-row">
+                        <span>
+                          <strong>{money(payment.cents)}</strong> · {payment.date}
+                          {payment.invoiceId && (
+                            <small>
+                              {invoice ? (
+                                <Link href={`/crm/billing/invoices/${invoice.id}`}>
+                                  {invoice.number}
+                                </Link>
+                              ) : (
+                                'Linked invoice'
+                              )}
+                            </small>
+                          )}
+                          {payment.reference && <small>{payment.reference}</small>}
+                        </span>
+                        {(!payment.invoiceId || billingAccess) && (
+                          <button
+                            type="button"
+                            className="crm-secondary"
+                            aria-label={`Delete payment of ${money(payment.cents)} from ${payment.date}`}
+                            disabled={busy}
+                            onClick={() => {
+                              const consequence = payment.invoiceId
+                                ? ' This will add the amount back to the invoice balance.'
+                                : '';
+                              const prompt = `Delete the ${money(payment.cents)} payment from ${payment.date}?${consequence}`;
+                              if (!window.confirm(prompt)) return;
+                              void request({
+                                action: 'deletePayment',
+                                paymentId: payment.id,
+                                engagementId: payment.engagementId,
+                                invoiceId: payment.invoiceId,
+                              });
+                            }}
+                          >
+                            <Trash2 size={15} aria-hidden="true" /> Delete
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
                 {acceptsPayments(selected.model) &&
                   (pay ? (
                     <ProjectPaymentForm

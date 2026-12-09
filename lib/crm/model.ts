@@ -94,6 +94,12 @@ export const move = z.object({
   version: z.string().max(100),
 });
 export const receive = z.object({ action: z.literal('payment'), payment });
+export const deletePayment = z.object({
+  action: z.literal('deletePayment'),
+  paymentId: id,
+  engagementId: id,
+  invoiceId: id.optional(),
+});
 export const charge = z.object({
   id,
   engagementId: id,
@@ -206,6 +212,7 @@ export const command = z.discriminatedUnion('action', [
   edit,
   move,
   receive,
+  deletePayment,
   addCharge,
   addWork,
   saveLink,
@@ -218,6 +225,11 @@ export type Engagement = z.infer<typeof engagement> & { links?: ProjectLink[] };
 export type Payment = z.infer<typeof payment> & {
   coveredHours?: Pick<TrackedHours, 'id' | 'minutes'>[];
 };
+export function projectPayments(payments: readonly Payment[], projectId: string) {
+  return payments
+    .filter(({ engagementId }) => engagementId === projectId)
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
 export function installmentTotals(
   charges: readonly z.infer<typeof charge>[],
   payments: readonly Payment[],

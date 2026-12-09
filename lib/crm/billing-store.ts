@@ -14,7 +14,13 @@ import {
 import { authSecret, canManageBilling } from './identity';
 import { crmRecords } from './board-store';
 import { readTrackedHours } from './hours';
-import { acceptsPayments, coveredMinutesByEntry, payment, type Payment } from './model';
+import {
+  acceptsPayments,
+  coveredMinutesByEntry,
+  deletePayment,
+  payment,
+  type Payment,
+} from './model';
 import {
   applyAdvanceInput,
   defaultIssuer,
@@ -784,6 +790,12 @@ export async function recordInvoicePayment(actor: unknown, input: unknown) {
       if (JSON.stringify(payment.parse(previous)) === JSON.stringify(data)) return;
       throw new BillingError('This payment request was already used.', 409);
     }
+    if (
+      records.invoices.some((item) =>
+        item.deletedPayments?.some(({ payment }) => payment.id === data.id),
+      )
+    )
+      throw new BillingError('This payment was deleted. Use a different payment ID.', 409);
     if (invoice.voidedAt) throw new BillingError('This invoice is void.', 409);
     if ((invoice.delivery?.revision ?? '') !== data.invoiceRevision)
       throw new BillingError(
@@ -823,6 +835,39 @@ export async function recordInvoicePayment(actor: unknown, input: unknown) {
       balanceCents: remaining,
     });
     updateInvoiceBalance(invoice, remaining);
+  });
+}
+
+export async function deleteInvoicePayment(actor: unknown, input: unknown) {
+  const deletedBy = requireBilling(actor);
+  const { invoiceId, paymentId, engagementId } = deletePayment.parse(input);
+  if (!invoiceId) throw new BillingError('Choose the linked invoice.');
+  return updateInvoice(actor, invoiceId, (invoice, records) => {
+    if (invoice.input.project !== engagementId)
+      throw new BillingError('Choose an invoice for this project.', 409);
+    if (invoice.deletedPayments?.some(({ payment }) => payment.id === paymentId))
+      return;
+    const recorded = invoice.payments?.find(({ id }) => id === paymentId);
+    if (!recorded) throw new BillingError('Payment not found on this invoice.', 404);
+
+    if (invoice.advanceCents) {
+      const advance = advanceView(records, invoice);
+      if (advance.appliedCents || advance.refundedCents)
+        throw new BillingError(
+          'Resolve applied advance credits or recorded refunds before deleting this payment.',
+          409,
+        );
+    }
+
+    const balanceCents = invoiceBalanceCents(invoice) + recorded.cents;
+    const deletedAt = new Date().toISOString();
+    (invoice.deletedPayments ??= []).push({ payment: recorded, deletedAt, deletedBy });
+    // Any remaining payments are now partial and no longer cover the invoice's hours.
+    invoice.payments = (invoice.payments ?? [])
+      .filter(({ id }) => id !== paymentId)
+      .map(({ coveredHours, ...payment }) => payment);
+    (invoice.balanceHistory ??= []).push({ at: deletedAt, actor: deletedBy, balanceCents });
+    updateInvoiceBalance(invoice, balanceCents);
   });
 }
 

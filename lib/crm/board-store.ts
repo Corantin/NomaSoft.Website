@@ -16,7 +16,7 @@ import { projectTaskKey, redisCommand } from './redis';
 type Records = Pick<
   Board,
   'customers' | 'engagements' | 'charges' | 'payments' | 'version'
->;
+> & { deletedPayments?: Payment[] };
 type Change = Exclude<z.infer<typeof command>, { action: 'work' }>;
 const key = 'nomasoft:crm:board:' + (process.env.VERCEL_ENV || process.env.NODE_ENV);
 export class BoardConflict extends Error {}
@@ -140,7 +140,11 @@ async function change(
       const { id, model } = project(cmd.payment.engagementId);
       if (cmd.payment.invoiceId || linkedPayments.some(({ id }) => id === cmd.payment.id))
         throw new BoardConflict();
-      if (records.payments.some((row) => row.id === cmd.payment.id)) return false;
+      if (
+        records.payments.some((row) => row.id === cmd.payment.id) ||
+        records.deletedPayments?.some((row) => row.id === cmd.payment.id)
+      )
+        return false;
       if (!acceptsPayments(model)) throw new InvalidBillingModel();
       const payment: Board['payments'][number] = { ...cmd.payment };
       if (billsByTime(model)) {
@@ -158,13 +162,24 @@ async function change(
       records.payments.push(payment);
       break;
     }
+    case 'deletePayment': {
+      if (cmd.invoiceId || linkedPayments.some(({ id }) => id === cmd.paymentId))
+        throw new BoardConflict();
+      const index = records.payments.findIndex(({ id }) => id === cmd.paymentId);
+      if (index < 0) return false;
+      const payment = records.payments[index];
+      if (payment.engagementId !== cmd.engagementId) throw new InvalidRecord();
+      records.payments.splice(index, 1);
+      (records.deletedPayments ??= []).push(payment);
+      break;
+    }
   }
   records.version = randomUUID();
   return true;
 }
 const compareAndSet =
   "if redis.call('GET',KEYS[1]) ~= ARGV[1] then return 0 end redis.call('SET',KEYS[1],ARGV[2]) return 1";
-export async function crmRecords(cmd?: Change): Promise<Records> {
+export async function crmRecords(cmd?: Change): Promise<Omit<Records, 'deletedPayments'>> {
   let hours: ReturnType<typeof readTrackedHours> | undefined;
   const loadHours = () => (hours ??= readTrackedHours());
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -175,8 +190,10 @@ export async function crmRecords(cmd?: Change): Promise<Records> {
       !cmd ||
       !(await change(records, cmd, loadHours, linked)) ||
       (await redisCommand(['EVAL', compareAndSet, 1, key, raw, JSON.stringify(records)]))
-    )
-      return { ...records, payments: [...records.payments, ...linked] };
+    ) {
+      const { deletedPayments, ...board } = records;
+      return { ...board, payments: [...board.payments, ...linked] };
+    }
   }
   throw new BoardConflict();
 }

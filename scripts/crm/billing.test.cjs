@@ -46,12 +46,14 @@ function fixture() {
     ],
   };
   state.standalone = [];
+  let deletedPayments;
   let boardVersion = 'test';
   const boardSnapshot = () =>
     JSON.stringify({
       customers: [],
       charges: [],
       payments: state.standalone,
+      deletedPayments,
       engagements: state.engagements,
       version: boardVersion,
     });
@@ -85,6 +87,7 @@ function fixture() {
         if (previous !== boardSnapshot()) return 0;
         const board = JSON.parse(next);
         state.standalone = board.payments;
+        deletedPayments = board.deletedPayments;
         boardVersion = board.version;
         return 1;
       }
@@ -505,6 +508,34 @@ test('project payments reconcile an invoice and keep the original customer link'
   assert.match(markup, /Paid/);
   assert.match(markup, /\$0\.00 CAD/);
   assert.doesNotMatch(markup, /Pay with Interac|Make a payment/);
+  const reversal = { action: 'deletePayment', paymentId: first.id, invoiceId: invoice.id, engagementId: project };
+  await assert.rejects(billing.deleteInvoicePayment(nonAdmin, reversal), { status: 403 });
+  await assert.rejects(
+    billing.deleteInvoicePayment(admin, { ...reversal, engagementId: randomUUID() }),
+    { status: 409 },
+  );
+  await Promise.all([
+    billing.deleteInvoicePayment(admin, reversal),
+    billing.deleteInvoicePayment(admin, reversal),
+  ]);
+  const reopened = await billing.getInvoiceDelivery(admin, invoice.id);
+  assert.equal(reopened.balanceCents, first.cents);
+  assert.equal(reopened.paymentStatus, 'partial');
+  assert.equal(reopened.customerUrl, delivery.customerUrl);
+  assert.notEqual(reopened.revision, paid.revision);
+  assert.equal(reopened.interacUrl, '');
+  const reopenedMarkup = renderToStaticMarkup(await CustomerPage({ params: { token } }));
+  assert.match(reopenedMarkup, /\$100\.00 CAD/);
+  assert.doesNotMatch(reopenedMarkup, />Paid</);
+  const remaining = await board.crmRecords();
+  assert.deepEqual(remaining.payments.map(({ id }) => id), [final.id]);
+  assert.equal(crmModel.projectHours(remaining.engagements[0], state.entries, remaining.payments).unpaidMinutes, 1500);
+  await assert.rejects(billing.recordInvoicePayment(admin, first), { status: 409 });
+  await billing.recordInvoicePayment(admin, {
+    ...first,
+    id: randomUUID(),
+    invoiceRevision: reopened.revision,
+  });
   const standalone = await board.crmRecords({
     action: 'payment',
     payment: {
@@ -522,6 +553,14 @@ test('project payments reconcile an invoice and keep the original customer link'
       .unpaidMinutes,
     0,
   );
+  const standalonePayment = state.standalone[0];
+  const standaloneRemoval = { action: 'deletePayment', paymentId: standalonePayment.id, engagementId: project };
+  const afterRemoval = await board.crmRecords(standaloneRemoval);
+  assert.equal(afterRemoval.payments.length, 2);
+  assert.equal(afterRemoval.deletedPayments, undefined);
+  assert.equal(crmModel.projectHours(afterRemoval.engagements[0], state.entries, afterRemoval.payments).unpaidMinutes, 60);
+  assert.deepEqual(await board.crmRecords(standaloneRemoval), afterRemoval);
+  assert.deepEqual(await board.crmRecords({ action: 'payment', payment: standalonePayment }), afterRemoval);
 });
 
 function loadInvoiceEmail(model, billing) {
@@ -978,6 +1017,20 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
     invoice.id,
   );
   assert.equal((await billing.getInvoiceDelivery(admin, invoice.id)).balanceCents, 0);
+  const paymentList = await call(admin, 'tools/call', {
+    name: 'crm_list_payments',
+    arguments: { project },
+  });
+  assert.equal(paymentList.result.structuredContent.items[0].id, recordPayment.arguments.payment.id);
+  const deleteCall = {
+    name: 'crm_delete_payment',
+    arguments: { paymentId: recordPayment.arguments.payment.id, invoiceId: invoice.id, engagementId: project, confirmed: true },
+  };
+  assert.equal((await call(nonAdmin, 'tools/call', deleteCall)).result.isError, true);
+  const removed = await call(admin, 'tools/call', deleteCall);
+  assert.equal(removed.result.isError, false);
+  assert.deepEqual(removed.result.structuredContent.payments, []);
+  assert.equal((await billing.getInvoiceDelivery(admin, invoice.id)).balanceCents, invoice.totalCents);
   const badEmail = await call(admin, 'tools/call', {
     name: 'crm_send_invoice_email',
     arguments: {
@@ -1170,13 +1223,20 @@ test('paid advance credits cannot be overdrawn, are released on void, and suppor
   };
   await assert.rejects(billing.applyAdvance(nonAdmin, apply), { status: 403 });
   await assert.rejects(billing.applyAdvance(admin, apply), { status: 409 });
-  const paid = await billing.saveInvoiceDelivery(admin, {
+  const advancePayment = {
+    id: randomUUID(),
+    engagementId: project,
     invoiceId: advance.id,
-    revision: '',
-    enabled: false,
-    balanceCents: 0,
-    interacUrl: '',
-  });
+    invoiceRevision: '',
+    date: advance.issuedOn,
+    cents: advance.totalCents,
+    reference: '',
+  };
+  await billing.recordInvoicePayment(admin, advancePayment);
+  const paid = await billing.getInvoiceDelivery(admin, advance.id);
+  const deleteAdvancePayment = {
+    action: 'deletePayment', invoiceId: advance.id, engagementId: project, paymentId: advancePayment.id,
+  };
   assert.equal(
     (await billing.listAdvances(admin))[0].availableCents,
     model.invoiceAmounts(100000, 'quebec-standard').totalCents,
@@ -1198,6 +1258,7 @@ test('paid advance credits cannot be overdrawn, are released on void, and suppor
   assert.equal(results.filter(({ status }) => status === 'fulfilled').length, 1);
   const [winner] = results.filter(({ status }) => status === 'fulfilled');
   const applied = winner.value;
+  await assert.rejects(billing.deleteInvoicePayment(admin, deleteAdvancePayment), { status: 409 });
   const delivery = await billing.getInvoiceDelivery(admin, applied.id);
   assert.equal(delivery.creditCents, 75000);
   assert.equal(delivery.balanceCents, applied.totalCents - 75000);
@@ -1233,6 +1294,7 @@ test('paid advance credits cannot be overdrawn, are released on void, and suppor
   const refunded = await billing.refundAdvance(admin, refund);
   assert.equal(refunded.availableCents, 0);
   assert.deepEqual(await billing.refundAdvance(admin, refund), refunded);
+  await assert.rejects(billing.deleteInvoicePayment(admin, deleteAdvancePayment), { status: 409 });
   await assert.rejects(
     billing.refundAdvance(admin, {
       ...refund,

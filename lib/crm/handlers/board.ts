@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { command, installmentTotals } from '@/lib/crm/model';
-import { BillingError, recordInvoicePayment } from '@/lib/crm/billing-store';
+import { command, installmentTotals, projectPayments } from '@/lib/crm/model';
+import {
+  BillingError,
+  deleteInvoicePayment,
+  recordInvoicePayment,
+} from '@/lib/crm/billing-store';
 import { HoursUnavailable } from '@/lib/crm/hours';
 import { redisPipeline, projectTaskKey } from '@/lib/crm/redis';
 import { taskProgress } from '@/lib/crm/task';
@@ -17,10 +21,16 @@ async function boardResponse(
   billingActor?: () => Promise<string | null>,
 ) {
   try {
-    const linked = cmd?.action === 'payment' && cmd.payment.invoiceId;
-    if (linked && cmd?.action === 'payment')
+    let boardCommand = cmd;
+    if (cmd?.action === 'payment' && cmd.payment.invoiceId) {
       await recordInvoicePayment(await billingActor?.(), cmd.payment);
-    const board = { ...(await crmRecords(linked ? undefined : cmd)), progress: {} };
+      boardCommand = undefined;
+    }
+    if (cmd?.action === 'deletePayment' && cmd.invoiceId) {
+      await deleteInvoicePayment(await billingActor?.(), cmd);
+      boardCommand = undefined;
+    }
+    const board = { ...(await crmRecords(boardCommand)), progress: {} };
     try {
       const ids: string[] = board.engagements.map((e: { id: string }) => e.id);
       const lists = await redisPipeline(ids.map((id) => ['HVALS', projectTaskKey(id)]));
@@ -82,6 +92,14 @@ async function boardResponse(
 export async function GET() {
   return boardResponse();
 }
+
+export async function listPayments(project: string) {
+  const board = await crmRecords();
+  if (!board.engagements.some(({ id }) => id === project))
+    throw new BillingError('Project not found.', 404);
+  return projectPayments(board.payments, project);
+}
+
 export async function POST(
   req: NextRequest,
   billingActor?: () => Promise<string | null>,

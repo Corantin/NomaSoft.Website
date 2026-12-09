@@ -47,6 +47,7 @@ import {
   editWork,
   move,
   receive,
+  deletePayment,
   addCharge,
   issue,
   work,
@@ -447,11 +448,27 @@ export const crmTools = [
     (a) => board.POST(request('', { ...a, action: 'issue' })),
   ),
   tool(
+    'crm_list_payments',
+    'List a project’s active payment records, newest first, including linked invoice IDs.',
+    project.extend(pagination),
+    true,
+    (input) =>
+      billingResult(async () => page(await board.listPayments(input.project), input)),
+  ),
+  tool(
     'crm_record_payment',
     'Record a payment in CAD cents. To apply it to an invoice, include its invoiceId and invoiceRevision from crm_list_invoices as returned in deliveryRevision. A full payment closes the balance, and a partial payment leaves the remainder due. Unlinked payments retain standard project time coverage. Reuse the same payment UUID on retry.',
     receive.omit({ action: true }),
     false,
     (a, actor) => board.POST(request('', { ...a, action: 'payment' }), async () => actor),
+  ),
+  tool(
+    'crm_delete_payment',
+    'Delete a CRM payment record after user confirmation. Use paymentId, engagementId, and the linked invoiceId if present from crm_list_payments. Deleting a linked payment restores its invoice balance and requires billing access. This operation does not send money or issue a refund.',
+    deletePayment.omit({ action: true }).extend({ confirmed: z.literal(true) }),
+    false,
+    ({ confirmed, ...input }, actor) =>
+      board.POST(request('', { ...input, action: 'deletePayment' }), async () => actor),
   ),
   tool(
     'crm_list_tasks',

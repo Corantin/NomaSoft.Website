@@ -253,6 +253,7 @@ export type Invoice = {
   advanceApplications?: AdvanceApplication[];
   advanceRefunds?: AdvanceRefund[];
   payments?: (Payment & { actor: string; recordedAt: string })[];
+  deletedPayments?: { payment: Payment; deletedAt: string; deletedBy: string }[];
   balanceHistory?: { at: string; actor: string; balanceCents: number }[];
   delivery?: InvoiceDelivery;
   publication?: { recipient: string | null; deliveryRevision: string };
