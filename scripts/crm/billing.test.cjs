@@ -315,8 +315,31 @@ function invoiceDocument(model) {
   });
 }
 
+function customerInvoicePage({ model, billing, identity }, getServerSession = async () => null) {
+  const brand = { CrmBrand: () => createElement('a', { href: '/' }, 'NomaSoft') };
+  const navigation = load('app/crm/navigation.tsx', {
+    'next-auth/react': {},
+    'next/link': { default: (props) => createElement('a', props) },
+    'next/navigation': { usePathname: () => '/pay/test' },
+    './brand': brand,
+  });
+  return load('app/pay/[token]/page.tsx', {
+    'next-auth': { getServerSession },
+    '@/lib/crm/next-auth': {},
+    '@/lib/crm/identity': identity,
+    '@/lib/crm/billing-model': model,
+    '@/lib/crm/billing-store': billing,
+    '@/app/crm/brand': brand,
+    '@/app/crm/navigation': navigation,
+    '@/app/crm/billing/invoices/[id]/document': invoiceDocument(model),
+    '@/lib/crm/invoice-copy': load('lib/crm/invoice-copy.ts'),
+    '@/app/crm/workspace.css': {},
+    '@/app/crm/billing/billing.css': {},
+  }).default;
+}
+
 test('customer invoice links require a valid signature, show the selected balance, and can be revoked', async () => {
-  const { billing, model, update, issue } = fixture();
+  const { billing, model, update, issue, identity } = fixture();
   const { revision } = await billing.saveIssuerSettings(admin, update);
   const invoice = await billing.issueInvoice(admin, {
     ...issue,
@@ -356,21 +379,24 @@ test('customer invoice links require a valid signature, show the selected balanc
     ),
     null,
   );
-  const { default: CustomerPage } = load('app/pay/[token]/page.tsx', {
-    '@/lib/crm/billing-model': model,
-    '@/lib/crm/billing-store': billing,
-    '@/app/crm/brand': { CrmBrand: () => null },
-    '@/app/crm/billing/invoices/[id]/document': invoiceDocument(model),
-    '@/lib/crm/invoice-copy': load('lib/crm/invoice-copy.ts'),
-    '@/app/crm/workspace.css': {},
-    '@/app/crm/billing/billing.css': {},
-  });
+  let session = null;
+  const CustomerPage = customerInvoicePage({ model, billing, identity }, async () => session);
   const markup = renderToStaticMarkup(await CustomerPage({ params: { token } }));
+  assert.doesNotMatch(markup, /CRM navigation|Sign out/);
   assert.match(markup, /Balance due/);
   assert.match(markup, /1,500.00/);
   assert.match(markup, /Pay with Interac/);
   assert.match(markup, /etransfer.interac.ca\/payment-request\/test/);
   assert.doesNotMatch(markup, /Send to email/);
+  session = { user: { email: admin } };
+  const adminMarkup = renderToStaticMarkup(await CustomerPage({ params: { token } }));
+  assert.match(adminMarkup, /aria-label="CRM navigation"/);
+  assert.match(adminMarkup, /href="\/crm\/billing" aria-current="location">Invoices/);
+  assert.match(adminMarkup, />Issuer settings</);
+  session = { user: { email: nonAdmin } };
+  const memberMarkup = renderToStaticMarkup(await CustomerPage({ params: { token } }));
+  assert.match(memberMarkup, />Projects</);
+  assert.doesNotMatch(memberMarkup, />Invoices<|>Issuer settings</);
   await assert.rejects(
     billing.saveInvoiceDelivery(admin, {
       ...payment,
@@ -405,7 +431,7 @@ test('customer invoice links require a valid signature, show the selected balanc
 });
 
 test('project payments reconcile an invoice and keep the original customer link', async () => {
-  const { billing, board, crmModel, model, update, issue, state } = fixture();
+  const { billing, board, crmModel, model, update, issue, state, identity } = fixture();
   const { revision } = await billing.saveIssuerSettings(admin, update);
   const invoice = await billing.issueInvoice(admin, {
     ...issue,
@@ -473,15 +499,7 @@ test('project payments reconcile an invoice and keep the original customer link'
   );
   assert.equal(records.payments[1].actor, undefined);
   assert.equal(records.payments[1].invoiceRevision, undefined);
-  const { default: CustomerPage } = load('app/pay/[token]/page.tsx', {
-    '@/lib/crm/billing-model': model,
-    '@/lib/crm/billing-store': billing,
-    '@/app/crm/brand': { CrmBrand: () => null },
-    '@/app/crm/billing/invoices/[id]/document': invoiceDocument(model),
-    '@/lib/crm/invoice-copy': load('lib/crm/invoice-copy.ts'),
-    '@/app/crm/workspace.css': {},
-    '@/app/crm/billing/billing.css': {},
-  });
+  const CustomerPage = customerInvoicePage({ model, billing, identity });
   const token = new URL(paid.customerUrl).pathname.split('/').at(-1);
   const markup = renderToStaticMarkup(await CustomerPage({ params: { token } }));
   assert.match(markup, /Paid/);

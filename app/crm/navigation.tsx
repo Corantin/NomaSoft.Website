@@ -15,7 +15,9 @@ export default function CrmNavigation({ billingAccess }: { billingAccess: boolea
   const pathname = usePathname();
   const current = pathname.startsWith('/crm/billing/settings')
     ? '/crm/billing/settings'
-    : pathname.startsWith('/crm/billing') || pathname.startsWith('/crm/invoice-drafts/')
+    : pathname.startsWith('/crm/billing') ||
+        pathname.startsWith('/crm/invoice-drafts/') ||
+        pathname.startsWith('/pay/')
       ? '/crm/billing'
       : '/crm';
   const available = billingAccess ? links : links.slice(0, 1);
