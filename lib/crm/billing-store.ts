@@ -46,6 +46,7 @@ import {
   invoiceAmounts,
   saveIssuerInput,
   supportsInvoice,
+  developmentLineDescription,
   type Invoice,
   type InvoiceLine,
   type InvoiceDraft,
@@ -299,6 +300,7 @@ export async function getInvoice(actor: unknown, id: string) {
 async function buildInvoicePreview(
   records: BillingRecords,
   input: ReturnType<typeof previewInvoiceInput.parse>,
+  reviewedRevision?: string,
 ) {
   const issuedOn = invoiceIssueDate();
   const { profile, revision } = issuerSettings(records, input.issuer);
@@ -320,8 +322,8 @@ async function buildInvoicePreview(
     );
 
   const requested = new Set(input.sources);
-  if (!requested.size && !input.advance)
-    throw new BillingError('Select billable work or add an advance line.');
+  if (!requested.size && !input.advance && !input.customLines?.length)
+    throw new BillingError('Select billable work or add an invoice line.');
   const billed = billedSources(records, input.project);
   if (
     requested.size !== input.sources.length ||
@@ -355,7 +357,7 @@ async function buildInvoicePreview(
       409,
     );
 
-  const lines: InvoiceLine[] = selectedSources.map((source) => {
+  const sourceLines: InvoiceLine[] = selectedSources.map((source) => {
     const override = overrides.get(source.id);
     if (source.minutes === undefined || source.rateCents === undefined) {
       if (override !== undefined)
@@ -378,32 +380,63 @@ async function buildInvoicePreview(
     };
   });
 
-  const workCents = lines.reduce((sum, line) => sum + line.amountCents, 0);
-  if (input.advance) lines.push({ ...input.advance, kind: 'advance' });
-  const amounts = invoiceAmounts(
-    workCents + (input.advance?.amountCents ?? 0),
-    input.taxTreatment,
-  );
-  if (amounts.subtotalCents <= 0)
-    throw new BillingError('The invoice subtotal must be positive.');
-  // Use the difference in document totals so the advance inherits the invoice's tax rounding.
-  const advanceCents =
-    amounts.totalCents - invoiceAmounts(workCents, input.taxTreatment).totalCents;
   const due = new Date(issuedOn + 'T00:00:00Z');
   due.setUTCDate(due.getUTCDate() + profile.paymentDays);
-  const draft = {
-    profile,
-    ...(customerId ? { customerId } : {}),
-    issuedOn,
-    dueOn: due.toISOString().slice(0, 10),
-    lines,
-    advanceCents,
-    ...amounts,
-  };
-  const previewRevision = createHash('sha256')
-    .update(JSON.stringify([input, draft]))
-    .digest('hex');
-  return { ...draft, previewRevision };
+  function finalize(workLines: InvoiceLine[]) {
+    const lines: InvoiceLine[] = [...workLines, ...(input.customLines ?? [])];
+    const workCents = lines.reduce((sum, line) => sum + line.amountCents, 0);
+    if (input.advance) lines.push({ ...input.advance, kind: 'advance' });
+    const amounts = invoiceAmounts(
+      workCents + (input.advance?.amountCents ?? 0),
+      input.taxTreatment,
+    );
+    if (amounts.subtotalCents <= 0)
+      throw new BillingError('The invoice subtotal must be positive.');
+    // The advance inherits the invoice's tax rounding.
+    const advanceCents =
+      amounts.totalCents - invoiceAmounts(workCents, input.taxTreatment).totalCents;
+    const draft = {
+      profile,
+      ...(customerId ? { customerId } : {}),
+      issuedOn,
+      dueOn: due.toISOString().slice(0, 10),
+      lines,
+      advanceCents,
+      ...amounts,
+    };
+    const previewRevision = createHash('sha256')
+      .update(JSON.stringify([input, draft]))
+      .digest('hex');
+    return { ...draft, previewRevision };
+  }
+
+  // Hourly projects use one confirmed rate for all of their selected entries.
+  const rateCents = sourceLines[0]?.rateCents;
+  if (rateCents === undefined) return finalize(sourceLines);
+  const minutes = sourceLines.reduce((sum, line) => sum + (line.minutes ?? 0), 0);
+  const grouped = finalize([
+    {
+      description: developmentLineDescription(input.language),
+      minutes,
+      rateCents,
+      amountCents: Math.round((minutes * rateCents) / 60),
+      hourSources: sourceLines.flatMap(({ sourceId, loggedMinutes, sourceMinutes }) =>
+        sourceId && loggedMinutes !== undefined && sourceMinutes !== undefined
+          ? [{ id: sourceId, loggedMinutes, availableMinutes: sourceMinutes }]
+          : [],
+      ),
+    },
+  ]);
+  // Allow an unchanged, previously reviewed draft to issue exactly as reviewed.
+  if (
+    reviewedRevision &&
+    reviewedRevision !== grouped.previewRevision &&
+    !input.customLines?.length
+  ) {
+    const previous = finalize(sourceLines);
+    if (reviewedRevision === previous.previewRevision) return previous;
+  }
+  return grouped;
 }
 
 const indexDraft = `
@@ -581,10 +614,14 @@ export async function issueInvoice(
     const { previewRevision, ...draft } = await buildInvoicePreview(
       records,
       previewInvoiceInput.parse(input),
+      input.previewRevision,
     );
     if (
       draft.subtotalCents !== input.expectedSubtotalCents ||
-      ((input.advance || input.overrides?.length || input.previewRevision) &&
+      ((input.advance ||
+        input.customLines?.length ||
+        input.overrides?.length ||
+        input.previewRevision) &&
         input.previewRevision !== previewRevision)
     )
       throw new BillingError(
@@ -808,11 +845,17 @@ export async function recordInvoicePayment(actor: unknown, input: unknown) {
 
     const coveredHours: Payment['coveredHours'] = [];
     if (remaining === 0 && invoice.input.sources.length) {
-      for (const { sourceId, loggedMinutes } of invoice.lines) {
+      for (const { sourceId, loggedMinutes, hourSources } of invoice.lines) {
+        for (const source of hourSources ?? [])
+          coveredHours.push({ id: source.id, minutes: source.loggedMinutes });
         if (sourceId && loggedMinutes !== undefined)
           coveredHours.push({ id: sourceId, minutes: loggedMinutes });
       }
-      const known = new Set(invoice.lines.map(({ sourceId }) => sourceId));
+      const known = new Set(
+        invoice.lines.flatMap(({ sourceId, hourSources }) =>
+          hourSources ? hourSources.map(({ id }) => id) : [sourceId],
+        ),
+      );
       const legacy = new Set(invoice.input.sources.filter((id) => !known.has(id)));
       if (legacy.size && project.model === 'Hourly') {
         for (const { engagementId, id, minutes } of await readTrackedHours()) {

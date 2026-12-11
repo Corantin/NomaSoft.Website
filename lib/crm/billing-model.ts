@@ -155,6 +155,17 @@ const sourceId = z.string().min(1).max(100);
 export const invoiceCents = z.number().int().positive().max(10_000_000_000);
 export const invoiceMinutes = z.number().int().positive().max(100_000);
 
+export const maxInvoiceCustomLines = 50;
+
+const pricedLine = z.object({
+  description: z.string().trim().min(1).max(600),
+  amountCents: invoiceCents,
+});
+
+export function developmentLineDescription(language: InvoiceLanguage) {
+  return language === 'fr' ? 'Développement logiciel' : 'Software development';
+}
+
 export const previewInvoiceInput = z.object({
   language: z.enum(invoiceLanguages).default('fr'),
   issuer: issuerId,
@@ -170,12 +181,8 @@ export const previewInvoiceInput = z.object({
     .array(z.object({ sourceId, minutes: invoiceMinutes }))
     .max(300)
     .optional(),
-  advance: z
-    .object({
-      description: z.string().trim().min(1).max(600),
-      amountCents: invoiceCents,
-    })
-    .optional(),
+  customLines: z.array(pricedLine).max(maxInvoiceCustomLines).optional(),
+  advance: pricedLine.optional(),
 });
 
 const previewRevision = z.string().regex(/^[a-f0-9]{64}$/);
@@ -209,6 +216,7 @@ export type InvoiceLine = {
   sourceId?: string;
   sourceMinutes?: number;
   loggedMinutes?: number;
+  hourSources?: { id: string; loggedMinutes: number; availableMinutes: number }[];
   minutes?: number;
   rateCents?: number;
   kind?: 'advance';
@@ -381,7 +389,10 @@ export const invoiceDocumentFields = z.object({
   customerAddress: z.string().trim().max(400),
   servicePeriod: z.string().trim().max(180),
   paymentInstructions: z.string().trim().min(1).max(600),
-  lineDescriptions: z.array(z.string().trim().min(1).max(600)).min(1).max(301),
+  lineDescriptions: z
+    .array(z.string().trim().min(1).max(600))
+    .min(1)
+    .max(301 + maxInvoiceCustomLines),
 });
 
 export const invoiceDocumentRevision = z.object({

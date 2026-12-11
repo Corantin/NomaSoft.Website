@@ -531,3 +531,25 @@
   gap: 0.5rem;
   margin-block: 0.75rem;
 }
+
+.crm-invoice-custom-lines {
+  margin-block: 14px;
+}
+.crm-invoice-custom-line {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(100px, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.crm-invoice-custom-line .crm-field {
+  margin-bottom: 0;
+}
+@media (max-width: 500px) {
+  .crm-invoice-custom-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .crm-invoice-custom-line .crm-field:first-child {
+    grid-column: 1 / -1;
+  }
+}

@@ -181,7 +181,7 @@ function draftUrls<T extends { previewPath: string; draftPath: string }>({
 
 const saveDraftTool = tool(
   'crm_save_invoice_draft',
-  'Save an invoice draft and return its draft ID, editable CRM URL and printable preview URL. To edit, pass the draft ID and use the returned previewRevision as draftRevision. Amounts use CAD cents and time uses minutes. Issuance requires separate confirmation.',
+  'Save an invoice draft and return its draft ID, editable CRM URL and printable preview URL. To edit, pass the draft ID and use the returned previewRevision as draftRevision. Selected hourly work is grouped into one development line. Pass customLines with descriptions and amounts for extra charges. Amounts use CAD cents and time uses minutes. Issuance requires separate confirmation.',
   saveInvoiceDraftInput,
   false,
   (input, actor) =>

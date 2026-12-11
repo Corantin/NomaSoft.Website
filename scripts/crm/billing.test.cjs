@@ -4,7 +4,7 @@ const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const ts = require('typescript');
 const { createElement } = require('react');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { renderToStaticMarkup } = require('react-dom/server');
 
 function load(path, dependencies = {}) {
@@ -274,13 +274,13 @@ test('invoice print uses its saved language and older invoices remain French', a
     if (language === 'en') {
       assert.match(markup, /lang="en-CA"/);
       assert.match(markup, /<h1>Invoice<\/h1>/);
-      assert.match(markup, /Professional services/);
+      assert.match(markup, /Software development/);
       assert.doesNotMatch(markup, /<p><\/p>/);
       assert.match(markup, /Pay by e-transfer/);
     } else {
       assert.match(markup, /lang="fr-CA"/);
       assert.match(markup, /<h1>Facture<\/h1>/);
-      assert.match(markup, /Services professionnels/);
+      assert.match(markup, /Développement logiciel/);
       assert.match(markup, /Décembre/);
       assert.match(markup, /Paiement par virement/);
     }
@@ -838,7 +838,7 @@ test('issued invoices can be edited without changing totals and voiding revokes 
 });
 
 test('MCP billing discovery and calls use the authenticated actor', async () => {
-  const { billing, board, crmModel, model, identity, update, issue } = fixture();
+  const { billing, board, crmModel, model, identity, update, issue, state } = fixture();
   const boardHandler = load('lib/crm/handlers/board.ts', {
     '@/lib/crm/board-store': board,
     '@/lib/crm/model': crmModel,
@@ -930,11 +930,14 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
   });
   assert.equal(JSON.parse(response.result.content[0].text).profile.prefix, 'KM');
   const { revision } = await billing.saveIssuerSettings(admin, update);
+  state.entries.push({ id: 'work-2', engagementId: project, minutes: 60 });
   const recipientEmail = 'client@example.com';
   const payload = {
     ...issue,
     issuerRevision: revision,
     recipientEmail,
+    sources: ['work-1', 'work-2'],
+    customLines: [{ description: 'Hosting', amountCents: 5000 }],
     overrides: [{ sourceId: 'work-1', minutes: 1800 }],
     advance: { description: 'Avance de services', amountCents: 790000 },
   };
@@ -949,13 +952,19 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
     arguments: payload,
   });
   const draft = preview.result.structuredContent;
-  assert.equal(draft.subtotalCents, 1000000);
-  assert.equal(draft.gstCents, 50000);
-  assert.equal(draft.qstCents, 99750);
-  assert.equal(draft.lines[0].loggedMinutes, 1440);
-  assert.equal(draft.lines[0].minutes, 1800);
-  assert.equal(draft.lines[0].amountCents, 210000);
-  assert.equal(draft.lines[1].amountCents, 790000);
+  assert.equal(draft.subtotalCents, 1012000);
+  assert.equal(draft.gstCents, 50600);
+  assert.equal(draft.qstCents, 100947);
+  assert.equal(draft.lines.length, 3);
+  assert.equal(draft.lines[0].description, 'Développement logiciel');
+  assert.equal(draft.lines[0].minutes, 1860);
+  assert.equal(draft.lines[0].amountCents, 217000);
+  assert.deepEqual(
+    draft.lines[0].hourSources.map(({ id }) => id),
+    ['work-1', 'work-2'],
+  );
+  assert.deepEqual(draft.lines[1], { description: 'Hosting', amountCents: 5000 });
+  assert.equal(draft.lines[2].amountCents, 790000);
   assert.match(
     draft.previewUrl,
     /^https:\/\/nomasoft\.dev\/crm\/invoice-drafts\/[a-f0-9]{64}$/,
@@ -988,7 +997,7 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
   });
   const invoice = issued.result.structuredContent;
   assert.equal(invoice.input.recipientEmail, recipientEmail);
-  assert.equal(invoice.delivery.balanceCents, 1149750);
+  assert.equal(invoice.delivery.balanceCents, 1163547);
   const document = await call(admin, 'tools/call', {
     name: 'crm_get_invoice_document',
     arguments: { invoiceId: invoice.id },
@@ -1016,6 +1025,7 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
   };
   const forbidden = await call(nonAdmin, 'tools/call', recordPayment);
   assert.equal(forbidden.result.isError, true);
+  state.entries[1].minutes = 90;
   const paymentResponse = await call(admin, 'tools/call', recordPayment);
   assert.equal(paymentResponse.result.isError, false);
   assert.equal(
@@ -1023,20 +1033,38 @@ test('MCP billing discovery and calls use the authenticated actor', async () => 
     invoice.id,
   );
   assert.equal((await billing.getInvoiceDelivery(admin, invoice.id)).balanceCents, 0);
+  assert.deepEqual(
+    (await billing.getInvoice(admin, invoice.id)).payments[0].coveredHours,
+    [
+      { id: 'work-1', minutes: 1440 },
+      { id: 'work-2', minutes: 60 },
+    ],
+  );
   const paymentList = await call(admin, 'tools/call', {
     name: 'crm_list_payments',
     arguments: { project },
   });
-  assert.equal(paymentList.result.structuredContent.items[0].id, recordPayment.arguments.payment.id);
+  assert.equal(
+    paymentList.result.structuredContent.items[0].id,
+    recordPayment.arguments.payment.id,
+  );
   const deleteCall = {
     name: 'crm_delete_payment',
-    arguments: { paymentId: recordPayment.arguments.payment.id, invoiceId: invoice.id, engagementId: project, confirmed: true },
+    arguments: {
+      paymentId: recordPayment.arguments.payment.id,
+      invoiceId: invoice.id,
+      engagementId: project,
+      confirmed: true,
+    },
   };
   assert.equal((await call(nonAdmin, 'tools/call', deleteCall)).result.isError, true);
   const removed = await call(admin, 'tools/call', deleteCall);
   assert.equal(removed.result.isError, false);
   assert.deepEqual(removed.result.structuredContent.payments, []);
-  assert.equal((await billing.getInvoiceDelivery(admin, invoice.id)).balanceCents, invoice.totalCents);
+  assert.equal(
+    (await billing.getInvoiceDelivery(admin, invoice.id)).balanceCents,
+    invoice.totalCents,
+  );
   const badEmail = await call(admin, 'tools/call', {
     name: 'crm_send_invoice_email',
     arguments: {
@@ -1178,9 +1206,46 @@ test('a preview detects changes to overridden source data and preserves the logg
   state.entries[0].minutes = 1440;
   const invoice = await billing.issueInvoice(admin, confirm);
   assert.equal(invoice.lines[0].minutes, 1200);
-  assert.equal(invoice.lines[0].sourceId, 'work-1');
+  assert.equal(invoice.lines[0].hourSources[0].id, 'work-1');
   assert.equal(state.entries[0].minutes, 1440);
   assert.deepEqual(await billing.getInvoiceSources(admin, project), []);
+});
+
+test('an unchanged draft reviewed before hourly grouping issues with its original lines', async () => {
+  const { billing, issue, update, drafts } = fixture();
+  const { revision } = await billing.saveIssuerSettings(admin, update);
+  const draft = await billing.previewInvoice(admin, {
+    ...issue,
+    issuerRevision: revision,
+  });
+  const [key, raw] = drafts.entries().next().value;
+  const stored = JSON.parse(raw);
+  const { input, previewRevision, ...snapshot } = stored.draft;
+  snapshot.lines = [
+    {
+      description: 'Services professionnels',
+      sourceId: 'work-1',
+      sourceMinutes: 1440,
+      loggedMinutes: 1440,
+      minutes: 1440,
+      rateCents: 7000,
+      amountCents: 168000,
+    },
+  ];
+  const legacyRevision = createHash('sha256')
+    .update(JSON.stringify([input, snapshot]))
+    .digest('hex');
+  stored.draft = { input, ...snapshot, previewRevision: legacyRevision };
+  drafts.set(key, JSON.stringify(stored));
+
+  const invoice = await billing.issueInvoice(admin, {
+    ...input,
+    requestId,
+    draftId: draft.draftId,
+    previewRevision: legacyRevision,
+    expectedSubtotalCents: draft.subtotalCents,
+  });
+  assert.deepEqual(invoice.lines, snapshot.lines);
 });
 
 test('paid advance credits cannot be overdrawn, are released on void, and support recorded refunds', async () => {

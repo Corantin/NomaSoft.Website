@@ -6,6 +6,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { formatDuration } from '@/lib/crm/model';
 import {
   cadInputToCents,
+  developmentLineDescription,
+  maxInvoiceCustomLines,
   invoiceAmounts,
   invoiceIssueDate,
   invoiceIssuerProblem,
@@ -82,6 +84,7 @@ export default function InvoiceForm({
     initialInput?.language ?? 'fr',
   );
   const [settings, setSettings] = useState<IssuerSettings>();
+  const preserveDraftSelection = useRef(Boolean(initialInput));
   const [project, setProject] = useState(initialInput?.project ?? initialProject);
   const [sources, setSources] = useState<Source[]>();
   const [selected, setSelected] = useState<string[]>(initialInput?.sources ?? []);
@@ -93,6 +96,14 @@ export default function InvoiceForm({
       ]),
     ),
   );
+  const [customLines, setCustomLines] = useState(() =>
+    (initialInput?.customLines ?? []).map(({ description, amountCents }, id) => ({
+      id,
+      description,
+      amount: (amountCents / 100).toFixed(2),
+    })),
+  );
+  const nextCustomLineId = useRef(customLines.length);
   const [includeAdvance, setIncludeAdvance] = useState(Boolean(initialInput?.advance));
   const [advanceDescription, setAdvanceDescription] = useState(
     initialInput?.advance?.description,
@@ -121,17 +132,23 @@ export default function InvoiceForm({
     quantities[id] ? [{ sourceId: id, minutes: Number(quantities[id]) }] : [],
   );
   const advanceCents = includeAdvance ? cadInputToCents(advanceAmount) : 0;
-  const subtotal = selectedItems.reduce(
-    (sum, source) => {
-      const minutes = Number(quantities[source.id]);
-      const amount =
-        minutes > 0 && source.rateCents !== undefined
-          ? Math.round((minutes * source.rateCents) / 60)
-          : source.amountCents;
-      return sum + amount;
-    },
-    Number.isNaN(advanceCents) ? 0 : advanceCents,
+  const hourlyRate = sources?.[0]?.rateCents;
+  const developmentMinutes = selectedItems.reduce(
+    (sum, { id, minutes }) => sum + (Number(quantities[id]) || minutes || 0),
+    0,
   );
+  const developmentCents = Math.round((developmentMinutes * (hourlyRate ?? 0)) / 60);
+  const additionalLines = customLines.map(({ description, amount }) => ({
+    description,
+    amountCents: cadInputToCents(amount),
+  }));
+  const subtotal =
+    (hourlyRate === undefined
+      ? selectedItems.reduce((sum, { amountCents }) => sum + amountCents, 0)
+      : developmentCents) +
+    additionalLines.reduce((sum, { amountCents }) => sum + (amountCents || 0), 0) +
+    (advanceCents || 0);
+  const hasExtraLines = includeAdvance || customLines.length > 0;
   const issuerProblem =
     issuer &&
     settings &&
@@ -163,8 +180,15 @@ export default function InvoiceForm({
     loadSources(project)
       .then(({ data, error }) => {
         if (!current) return;
-        if (data) setSources(data);
-        else setSourceError(error);
+        if (data) {
+          setSources(data);
+          if (
+            !preserveDraftSelection.current &&
+            data[0]?.minutes !== undefined &&
+            data.length <= 300
+          )
+            setSelected(data.map(({ id }) => id));
+        } else setSourceError(error);
       })
       .catch(() => {
         if (current) setSourceError('Could not load the project’s billing items.');
@@ -191,8 +215,8 @@ export default function InvoiceForm({
       !taxOptions.includes(tax)
     )
       return;
-    if (!selected.length && !includeAdvance) {
-      setError('Select billable work or add an advance line.');
+    if (!selected.length && !hasExtraLines) {
+      setError('Select billable work or add an invoice line.');
       return;
     }
     const values = new FormData(event.currentTarget);
@@ -204,6 +228,7 @@ export default function InvoiceForm({
       taxTreatment: tax,
       sources: selected,
       overrides: overrides.length ? overrides : undefined,
+      customLines: additionalLines.length ? additionalLines : undefined,
       advance: includeAdvance
         ? { amountCents: advanceCents, description: values.get('advanceDescription') }
         : undefined,
@@ -223,7 +248,9 @@ export default function InvoiceForm({
               ? 'Select up to 300 billable items per invoice.'
               : field === 'advance'
                 ? 'Enter a description and a positive advance amount with up to two decimal places.'
-                : 'Check the invoice details before continuing.',
+                : field === 'customLines'
+                  ? 'Enter a description and a positive CAD amount for each custom line.'
+                  : 'Check the invoice details before continuing.',
       );
       return;
     }
@@ -307,7 +334,9 @@ export default function InvoiceForm({
                 value={project}
                 required
                 onChange={(event) => {
+                  preserveDraftSelection.current = false;
                   setSelected([]);
+                  setCustomLines([]);
                   setQuantities({});
                   setIncludeAdvance(false);
                   setAdvanceDescription(undefined);
@@ -444,7 +473,7 @@ export default function InvoiceForm({
 
           {selectedProject && (
             <fieldset className="crm-invoice-card">
-              <legend>Billable items</legend>
+              <legend>Invoice lines</legend>
               {sourceError ? (
                 <p role="alert">{sourceError}</p>
               ) : !sources ? (
@@ -452,7 +481,19 @@ export default function InvoiceForm({
               ) : !sources.length ? (
                 <p>No available billable items for this project.</p>
               ) : (
-                <>
+                <details
+                  className="crm-invoice-extra"
+                  open={hourlyRate === undefined}
+                  onInvalid={(event) => {
+                    event.currentTarget.open = true;
+                  }}
+                >
+                  <summary>
+                    <ChevronDown size={15} aria-hidden="true" />
+                    {hourlyRate === undefined
+                      ? 'Choose billable installments'
+                      : `${developmentLineDescription(language)} · ${formatDuration(developmentMinutes)} · ${money(developmentCents)}`}
+                  </summary>
                   <div className="crm-invoice-item-toolbar">
                     <span>
                       {selected.length} of {sources.length} selected
@@ -536,14 +577,83 @@ export default function InvoiceForm({
                   {selected.length >= 300 && (
                     <p className="crm-invoice-hint">300-item limit reached.</p>
                   )}
-                </>
+                  {hourlyRate !== undefined && selectedItems.length > 0 && (
+                    <p className="crm-invoice-hint">
+                      An override changes billed minutes only. The selected entry is fully
+                      accounted for by this invoice.
+                    </p>
+                  )}
+                </details>
               )}
-              {selectedItems.some(({ minutes }) => minutes !== undefined) && (
-                <p className="crm-invoice-hint">
-                  An override changes billed minutes only. The selected entry is fully
-                  accounted for by this invoice.
-                </p>
-              )}
+              <div className="crm-invoice-custom-lines">
+                {customLines.map(({ id, description, amount }, index) => (
+                  <div className="crm-invoice-custom-line" key={id}>
+                    <label className="crm-field">
+                      <span>Description</span>
+                      <input
+                        required
+                        aria-label={`Description for custom line ${index + 1}`}
+                        maxLength={600}
+                        value={description}
+                        onChange={(event) =>
+                          setCustomLines(
+                            customLines.map((line) =>
+                              line.id === id
+                                ? { ...line, description: event.target.value }
+                                : line,
+                            ),
+                          )
+                        }
+                      />
+                    </label>
+                    <label className="crm-field">
+                      <span>Amount (CAD)</span>
+                      <input
+                        required
+                        aria-label={`CAD amount for custom line ${index + 1}`}
+                        inputMode="decimal"
+                        type="number"
+                        min="0.01"
+                        max="100000000"
+                        step="0.01"
+                        value={amount}
+                        onChange={(event) =>
+                          setCustomLines(
+                            customLines.map((line) =>
+                              line.id === id
+                                ? { ...line, amount: event.target.value }
+                                : line,
+                            ),
+                          )
+                        }
+                      />
+                    </label>
+                    <button
+                      className="crm-secondary"
+                      type="button"
+                      aria-label={`Remove custom line ${index + 1}`}
+                      onClick={() =>
+                        setCustomLines(customLines.filter((line) => line.id !== id))
+                      }
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+                <button
+                  className="crm-secondary"
+                  type="button"
+                  disabled={customLines.length >= maxInvoiceCustomLines}
+                  onClick={() =>
+                    setCustomLines([
+                      ...customLines,
+                      { id: nextCustomLineId.current++, description: '', amount: '' },
+                    ])
+                  }
+                >
+                  Add custom line
+                </button>
+              </div>
               <label className="crm-invoice-advance-toggle">
                 <input
                   type="checkbox"
@@ -561,7 +671,8 @@ export default function InvoiceForm({
                       required
                       maxLength={600}
                       value={
-                        advanceDescription ?? (language === 'fr' ? frenchAdvanceDescription : '')
+                        advanceDescription ??
+                        (language === 'fr' ? frenchAdvanceDescription : '')
                       }
                       onChange={(event) => setAdvanceDescription(event.target.value)}
                     />
@@ -602,7 +713,7 @@ export default function InvoiceForm({
         </fieldset>
         {selectedProject && (
           <div className="crm-invoice-draft-footer">
-            {(selected.length > 0 || includeAdvance) && (
+            {(selected.length > 0 || hasExtraLines) && (
               <InvoiceTotals subtotal={subtotal} tax={tax} money={money} />
             )}
             <div className="crm-billing-actions crm-invoice-actions">
@@ -613,7 +724,7 @@ export default function InvoiceForm({
                   busy ||
                   !settings?.revision ||
                   !!issuerProblem ||
-                  (!sources?.length && !includeAdvance)
+                  (!sources?.length && !hasExtraLines)
                 }
               >
                 {busy ? 'Calculating…' : 'Review invoice'}{' '}
@@ -680,13 +791,10 @@ export default function InvoiceForm({
               <dd>{taxLabels[review.input.taxTreatment]}</dd>
             </div>
           </dl>
-          <h3>Selected items</h3>
+          <h3>Invoice lines</h3>
           <ul className="crm-invoice-item-list">
-            {review.lines.map((line) => (
-              <li
-                className="crm-invoice-review-item"
-                key={line.sourceId ? 'source-' + line.sourceId : 'advance'}
-              >
+            {review.lines.map((line, index) => (
+              <li className="crm-invoice-review-item" key={index}>
                 <span>
                   {line.description}
                   {line.minutes !== undefined && (
